@@ -1,0 +1,8 @@
+# Only the sources the Maven build reads. Everything else would invalidate the
+# build cache without changing the jar.
+*
+!pom.xml
+!payout-contracts
+!payout-api
+!payout-worker
+**/target

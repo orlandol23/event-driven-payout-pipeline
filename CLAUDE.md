@@ -44,7 +44,9 @@ and versioned separately.
 ## Commands
 
 ```bash
-docker compose up -d                   # PostgreSQL 5432, Kafka 9092, kafka-ui 8090
+docker compose up -d --build --wait                       # the whole stack
+./scripts/demo.sh                                         # asserts the README walk-through
+docker compose up -d --wait postgres kafka kafka-ui       # infrastructure only
 ./mvnw -B test                         # 121 tests, no Docker needed
 ./mvnw -B verify                       # the above plus 36 Testcontainers ITs
 ./mvnw -pl payout-api spring-boot:run  # migrates the schema, then serves HTTP
@@ -59,7 +61,9 @@ failsafe output reports them per module (`Skipped: 19` for the API,
 daemon is missing, not that the tests passed. CI runs on `ubuntu-latest`, which
 ships the daemon, so they run for real there.
 
-Keep the test counts in `README.md` in sync when tests are added.
+Keep the test counts in `README.md` and `docs/TESTING.md` in sync when tests are
+added. The README stays under 150 lines: detail belongs in the document under
+`docs/` that owns the subject, and the README links to it.
 
 ## Notes
 
@@ -90,3 +94,11 @@ Keep the test counts in `README.md` in sync when tests are added.
 - An `Idempotency-Key` replayed with a different body is a 422, not a replay of
   the original. Rows written before migration V2 have a NULL fingerprint and
   still replay; that is documented rather than silently patched.
+
+## Plans and audits
+
+- The plan is `docs/ROADMAP.md`. Nothing in it is ticked by intention: a box
+  closes in the PR that closes it, with the PR linked.
+- `docs/AUDIT-2026-09.md` is the September 2026 security and architecture
+  audit with the status of every finding. A status changes only in the PR that
+  changes the code. Later reviews go in a new dated file, never merged into it.

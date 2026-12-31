@@ -30,3 +30,23 @@ jobs:
       # instead of being skipped as they are on Docker-less machines.
       - name: Build and run unit + integration tests
         run: ./mvnw -B verify
+
+  stack:
+    name: Compose stack end to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      # The only job where the API, a real Kafka, the worker and a real
+      # PostgreSQL run together, and the one that keeps the README's two
+      # commands working.
+      - name: Start the whole stack
+        run: docker compose up -d --build --wait --wait-timeout 300
+
+      - name: Run the demo
+        run: ./scripts/demo.sh
+
+      - name: Service logs
+        if: failure()
+        run: docker compose ps -a && docker compose logs --no-color --tail 200
