@@ -108,7 +108,7 @@ images built from the same commit.
 
 | | |
 | --- | --- |
-| Language and framework | Java 21, Spring Boot 3.5 |
+| Language and framework | Java 21, Spring Boot 4.2 |
 | Persistence | PostgreSQL 16; JPA and Flyway in the API, `JdbcClient` in the worker |
 | Messaging | Apache Kafka in KRaft mode, Spring for Apache Kafka |
 | Tests | JUnit 5, Mockito, AssertJ, Testcontainers, embedded Kafka |

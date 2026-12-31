@@ -94,7 +94,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                                                     HttpServletRequest request) {
         log.warn("Idempotency key {} reused with a different request; it already created payout {}",
                 exception.getIdempotencyKey(), exception.getExistingPayoutId());
-        return problem(HttpStatus.UNPROCESSABLE_ENTITY,
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT,
                 ProblemTypes.IDEMPOTENCY_MISMATCH,
                 "Idempotency key reused",
                 "This Idempotency-Key was already used for a different request. "

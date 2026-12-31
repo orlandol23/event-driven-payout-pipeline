@@ -29,7 +29,7 @@ exception.
 
 ## Layout
 
-Maven multi-module, Java 21, Spring Boot 3.5.16:
+Maven multi-module, Java 21, Spring Boot 4.2.1:
 
 | Module              | Responsibility                                          |
 | ------------------- | ------------------------------------------------------- |

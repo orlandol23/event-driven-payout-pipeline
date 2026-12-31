@@ -1,6 +1,6 @@
 package io.github.orlandol23.payout.api;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import io.github.orlandol23.payout.api.correlation.CorrelationId;
 import io.github.orlandol23.payout.api.payout.web.PayoutController;
 import io.github.orlandol23.payout.contracts.PayoutRequested;
@@ -17,7 +17,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.boot.resttestclient.TestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpEntity;
@@ -28,12 +29,12 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
-import org.springframework.kafka.support.serializer.JsonDeserializer;
+import org.springframework.kafka.support.serializer.JacksonJsonDeserializer;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.context.EmbeddedKafka;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
 import org.testcontainers.DockerClientFactory;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -72,6 +73,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * {@code mvn test} stays fast.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureTestRestTemplate
 @Testcontainers
 @EmbeddedKafka(partitions = 1, topics = PayoutTopics.PAYOUT_REQUESTED)
 @EnabledIf(value = "dockerIsAvailable", disabledReason = "Docker is required to start the PostgreSQL container")
@@ -88,7 +90,7 @@ class PayoutApiIT {
      */
     @Container
     @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
 
     static boolean dockerIsAvailable() {
         return DockerClientFactory.instance().isDockerAvailable();
@@ -121,7 +123,7 @@ class PayoutApiIT {
         props.put(ConsumerConfig.GROUP_ID_CONFIG, "payout-api-it-" + UUID.randomUUID());
         props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
 
-        JsonDeserializer<PayoutRequested> valueDeserializer = new JsonDeserializer<>(PayoutRequested.class);
+        JacksonJsonDeserializer<PayoutRequested> valueDeserializer = new JacksonJsonDeserializer<>(PayoutRequested.class);
         valueDeserializer.addTrustedPackages(PayoutRequested.class.getPackageName());
 
         consumer = new DefaultKafkaConsumerFactory<>(props, new StringDeserializer(), valueDeserializer)
@@ -238,17 +240,17 @@ class PayoutApiIT {
                 """, null, null);
 
         assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        String id = created.getBody().get("id").asText();
+        String id = created.getBody().get("id").asString();
         assertThat(created.getHeaders().getLocation()).hasToString("/payouts/" + id);
-        assertThat(created.getBody().get("status").asText()).isEqualTo("PENDING");
+        assertThat(created.getBody().get("status").asString()).isEqualTo("PENDING");
 
         ResponseEntity<JsonNode> read = restTemplate.getForEntity("/payouts/" + id, JsonNode.class);
 
         assertThat(read.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(read.getBody().get("id").asText()).isEqualTo(id);
+        assertThat(read.getBody().get("id").asString()).isEqualTo(id);
         // numeric(19,4) survived the round trip without turning into a double.
         assertThat(read.getBody().get("amount").decimalValue()).isEqualByComparingTo("1234.5000");
-        assertThat(read.getBody().get("currency").asText()).isEqualTo("BRL");
+        assertThat(read.getBody().get("currency").asString()).isEqualTo("BRL");
         assertThat(read.getBody().get("attempts").asInt()).isZero();
         assertThat(read.getBody().get("lastError").isNull()).isTrue();
         // Exposed so a caller polling a retried payout can see when the next
@@ -264,12 +266,12 @@ class PayoutApiIT {
                 {"amount": 10.00, "currency": "USD"}
                 """, null, "trace-abc-123");
 
-        String id = created.getBody().get("id").asText();
+        String id = created.getBody().get("id").asString();
         String stored = jdbcTemplate.queryForObject(
                 "SELECT correlation_id FROM payouts WHERE id = ?::uuid", String.class, id);
 
         assertThat(stored).isEqualTo("trace-abc-123");
-        assertThat(created.getBody().get("correlationId").asText()).isEqualTo("trace-abc-123");
+        assertThat(created.getBody().get("correlationId").asString()).isEqualTo("trace-abc-123");
     }
 
     @Test
@@ -281,8 +283,8 @@ class PayoutApiIT {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(response.getHeaders().getContentType())
                 .isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
-        assertThat(response.getBody().get("type").asText()).isEqualTo("urn:payout:error:payout-not-found");
-        assertThat(response.getBody().get("correlationId").asText()).isNotBlank();
+        assertThat(response.getBody().get("type").asString()).isEqualTo("urn:payout:error:payout-not-found");
+        assertThat(response.getBody().get("correlationId").asString()).isNotBlank();
     }
 
     @Test
@@ -315,7 +317,7 @@ class PayoutApiIT {
         assertThat(first.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         // 200 rather than 201: the retry succeeded, but it did not create anything.
         assertThat(second.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(second.getBody().get("id").asText()).isEqualTo(first.getBody().get("id").asText());
+        assertThat(second.getBody().get("id").asString()).isEqualTo(first.getBody().get("id").asString());
         assertThat(countPayouts()).isEqualTo(1);
     }
 
@@ -332,10 +334,10 @@ class PayoutApiIT {
                 """, key, null);
 
         assertThat(first.getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        assertThat(reused.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(reused.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
         assertThat(reused.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
-        assertThat(reused.getBody().get("type").asText()).isEqualTo("urn:payout:error:idempotency-mismatch");
-        assertThat(reused.getBody().get("correlationId").asText()).isNotBlank();
+        assertThat(reused.getBody().get("type").asString()).isEqualTo("urn:payout:error:idempotency-mismatch");
+        assertThat(reused.getBody().get("correlationId").asString()).isNotBlank();
         // The first payout is untouched: no second row, and no second event.
         assertThat(countPayouts()).isEqualTo(1);
     }
@@ -353,7 +355,7 @@ class PayoutApiIT {
                 """, key, null);
 
         assertThat(replay.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(replay.getBody().get("id").asText()).isEqualTo(first.getBody().get("id").asText());
+        assertThat(replay.getBody().get("id").asString()).isEqualTo(first.getBody().get("id").asString());
         assertThat(countPayouts()).isEqualTo(1);
     }
 
@@ -367,7 +369,7 @@ class PayoutApiIT {
         ResponseEntity<JsonNode> first = post(body, "key-a", null);
         ResponseEntity<JsonNode> second = post(body, "key-b", null);
 
-        assertThat(first.getBody().get("id").asText()).isNotEqualTo(second.getBody().get("id").asText());
+        assertThat(first.getBody().get("id").asString()).isNotEqualTo(second.getBody().get("id").asString());
         assertThat(countPayouts()).isEqualTo(2);
     }
 
@@ -423,7 +425,7 @@ class PayoutApiIT {
                 if (response.getStatusCode() == HttpStatus.CREATED) {
                     createdCount++;
                 }
-                ids.add(response.getBody().get("id").asText());
+                ids.add(response.getBody().get("id").asString());
             }
 
             assertThat(ids).as("all callers received the same payout").hasSize(1);
@@ -445,7 +447,7 @@ class PayoutApiIT {
                 """, null, "trace-abc-123");
 
         assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        String id = created.getBody().get("id").asText();
+        String id = created.getBody().get("id").asString();
 
         ConsumerRecord<String, PayoutRequested> record =
                 KafkaTestUtils.getSingleRecord(consumer, PayoutTopics.PAYOUT_REQUESTED, Duration.ofSeconds(20));
