@@ -1,0 +1,39 @@
+# The stack as scripts/failure-test.sh runs it: several workers, short waits, and k6.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.load.yml ...
+#
+# The waits are short so that recovery fits in a test. The relation between them is
+# the production one, and the worker checks it at startup: a stale lock outlives the
+# slowest possible batch.
+#
+# Containers get names of their own, so that this stack never touches the normal one.
+services:
+  postgres:
+    container_name: !reset null
+
+  kafka-ui:
+    container_name: !reset null
+
+  kafka:
+    container_name: !reset null
+    environment:
+      # Three workers with three consumers each, and partitions for all of them.
+      KAFKA_NUM_PARTITIONS: 9
+
+  payout-worker:
+    environment:
+      PAYOUT_WORKER_CONCURRENCY: 3
+      PAYOUT_WORKER_BACKOFF: 2s,5s
+      PAYOUT_WORKER_SETTLEMENT_TIMEOUT: 1s
+      PAYOUT_WORKER_STALE_LOCK: 15s
+      PAYOUT_WORKER_POLL_INTERVAL: 2s
+      PAYOUT_WORKER_POLL_BATCH_SIZE: 10
+
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: [load]
+    volumes:
+      - ./load:/load:ro
+      - ${LOAD_RESULTS:-./build/load}:/results
+    networks:
+      - payout-net

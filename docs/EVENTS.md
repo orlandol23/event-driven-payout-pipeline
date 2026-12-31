@@ -69,4 +69,5 @@ Records are keyed by payout id, so everything about one payout is in one partiti
 and in order. Nothing depends on order between payouts, or even within one: the
 claim decides from the row, whatever order the events come in. Changing the number
 of partitions therefore breaks nothing, and the count only limits how many workers
-can consume at once. The compose stack uses the broker's default.
+can consume at once. The compose stack creates topics with three, and a worker runs three
+consumers. More workers need more partitions; past that they only help the claim scan.

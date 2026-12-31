@@ -35,6 +35,13 @@ keeps the payout id, the provider recognises it, and the row learns the truth.
 | the API, between the payout and its event | cannot happen: they are one commit | `PayoutApiIT.noPayoutWithoutItsEvent` |
 | the relay, after sending and before marking | the record is sent again | `OutboxRelayIT.aCrashBeforeMarkingRepeatsRatherThanLoses` |
 
+## All of it at once
+
+The tests above stop one thing at one step. `scripts/failure-test.sh` runs the real
+containers under load and kills workers, broker, API and database, then compares what
+the client was told, what the table says and what the provider paid. It runs on every
+pull request; [Load and failure](LOAD-AND-FAILURE.md) has the numbers.
+
 ## A process is stopped politely
 
 On SIGTERM the worker finishes the payout in its hands and gives back the rest, so
@@ -58,6 +65,7 @@ sets `stop_grace_period: 40s`.
 | Kafka refuses every record | the relay stops at the first and waits | `OutboxRelayIT.stopsAtTheFirstRefusal` |
 | PostgreSQL is down, for the scan | logged; the next scan tries again | `PayoutPollerTest.aFailedScanDoesNotKillTheSchedule` |
 | the provider is unavailable | retried on the backoff, then dead lettered `exhausted` | `PayoutProcessorTest.theLastAttemptExhaustsTheBudget` |
+| the provider pays and the answer is lost | retried; the provider recognises the payout and pays nothing | `JdbcProviderBooksIT.remembersAcrossARestart` |
 | the provider rejects the payout | dead lettered `permanent`, never retried | `PayoutRequestedListenerTest.permanentFailureIsDeadLettered` |
 | the provider never answers | cut off after `settlement-timeout`, then as unavailable | `TimeLimitedSettlementGatewayTest.aHangingProviderIsTransient` |
 | a record is not JSON | logged and skipped; the next one is consumed | `PayoutRequestedListenerTest.aPoisonRecordDoesNotStopTheContainer` |
@@ -72,6 +80,7 @@ sets `stop_grace_period: 40s`.
 | a slow worker and the one that replaced it | the holder of the lock token | `PayoutWorkerIT.aSupersededWorkerCannotWrite` |
 | two scans at once | they skip each other's rows | `PayoutWorkerIT.claimDueSkipsLockedRows` |
 | two relays on one backlog | each record goes to one | `OutboxRelayIT.concurrentRelaysDivideTheWork` |
+| ten calls to the provider for one payout | one payment | `JdbcProviderBooksIT.simultaneousCallsPayOnce` |
 | two operators replaying one payout | one replay | `PayoutWorkerIT.concurrentReplaysQueueOnce` |
 
 ## Somebody configures it wrong
@@ -87,5 +96,3 @@ worker refuses to start and names the three values:
   second payment. No care taken here can change that.
 - **Losing PostgreSQL's data.** The table is the source of truth, and Kafka cannot
   rebuild it.
-- **A restart of the simulated provider,** which remembers in memory what it paid.
-  A real one remembers in its database.

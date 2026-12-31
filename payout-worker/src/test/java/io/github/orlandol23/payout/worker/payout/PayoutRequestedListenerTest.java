@@ -4,6 +4,7 @@ import io.github.orlandol23.payout.contracts.PayoutRequested;
 import io.github.orlandol23.payout.contracts.PayoutTopics;
 import io.github.orlandol23.payout.outbox.Outbox;
 import io.github.orlandol23.payout.worker.correlation.CorrelationId;
+import io.github.orlandol23.payout.worker.settlement.InMemoryProviderBooks;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -110,6 +111,12 @@ class PayoutRequestedListenerTest {
                         record.headers().add(name, value.getBytes(StandardCharsets.UTF_8)));
                 kafkaTemplate.send(record);
             };
+        }
+
+        @Bean
+        @Primary
+        InMemoryProviderBooks inMemoryProviderBooks() {
+            return new InMemoryProviderBooks();
         }
 
         @Bean

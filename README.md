@@ -47,6 +47,7 @@ reached from `curl`:
 | Request | Provider answers | What the pipeline does |
 | --- | --- | --- |
 | amount ending in `.13` | transient failure | retried after 1, 5, then 30 minutes, then `FAILED` and dead lettered `exhausted` |
+| amount ending in `.77` | paid, and the answer is lost | retried after 1 minute, recognised by the provider, `CONFIRMED` without a second payment |
 | amount ending in `.66` | permanent rejection | `FAILED` and dead lettered `permanent`, with no retry |
 | currency `XTS` | permanent rejection | the same, without picking a special amount |
 | anything else | success | `CONFIRMED` |
@@ -109,8 +110,8 @@ and a duplicated payout is a refund request.
 ## Development
 
 ```bash
-./mvnw test      # 142 unit, web slice and embedded Kafka tests, no Docker needed
-./mvnw verify    # the above, plus 61 integration tests against real PostgreSQL
+./mvnw test      # 143 unit, web slice and embedded Kafka tests, no Docker needed
+./mvnw verify    # the above, plus 63 integration tests against real PostgreSQL
 ```
 
 CI runs `verify` and then the two commands at the top of this page, against the

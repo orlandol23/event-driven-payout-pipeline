@@ -23,7 +23,7 @@ class SimulatedSettlementGatewayTest {
 
     /** Zero latency: this is about which branch is taken, not how slowly. */
     private final SimulatedSettlementGateway gateway = new SimulatedSettlementGateway(
-            new SettlementProperties(Duration.ZERO, 13, 66, "XTS"));
+            new SettlementProperties(Duration.ZERO, 13, 66, 77, "XTS"), new InMemoryProviderBooks());
 
     @Test
     @DisplayName("an ordinary amount settles")
@@ -46,6 +46,15 @@ class SimulatedSettlementGatewayTest {
         assertThatThrownBy(() -> gateway.settle(instruction("10.6600", "USD")))
                 .isInstanceOf(SettlementRejectedException.class)
                 .isInstanceOf(PermanentSettlementException.class);
+    }
+
+    @Test
+    @DisplayName("an amount ending in .77 is paid and the answer is lost, so the retry finds it already paid")
+    void seventySevenCentsLosesTheAnswer() {
+        SettlementInstruction instruction = instruction("10.7700", "USD");
+
+        assertThatThrownBy(() -> gateway.settle(instruction)).isInstanceOf(TransientSettlementException.class);
+        assertThatCode(() -> gateway.settle(instruction)).doesNotThrowAnyException();
     }
 
     @Test
@@ -74,7 +83,7 @@ class SimulatedSettlementGatewayTest {
     @DisplayName("the failure modes are injectable, not baked in")
     void triggersAreConfigurable() {
         SimulatedSettlementGateway rebound = new SimulatedSettlementGateway(
-                new SettlementProperties(Duration.ZERO, 7, 8, "ZWL"));
+                new SettlementProperties(Duration.ZERO, 7, 8, 9, "ZWL"), new InMemoryProviderBooks());
 
         assertThatThrownBy(() -> rebound.settle(instruction("1.0700", "USD")))
                 .isInstanceOf(TransientSettlementException.class);
