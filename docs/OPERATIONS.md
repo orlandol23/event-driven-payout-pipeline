@@ -49,8 +49,8 @@ be healthy for exactly that reason. The broker auto-creates `payout.requested`
 and `payout.requested.dlt` on the first publish.
 
 The API starts and serves requests whether or not the broker is up. Without one,
-`POST /payouts` still answers 201 and logs the failed publish at ERROR; see
-[There is no outbox](ARCHITECTURE.md#there-is-no-outbox-and-here-is-what-that-costs).
+`POST /payouts` still answers 201 and the event waits in the outbox; see
+[The outbox](ARCHITECTURE.md#the-outbox-and-why-the-claim-scan-is-still-here).
 
 ## Walking through it by hand
 
@@ -154,9 +154,21 @@ event as the body, and `X-Failure-Kind: permanent` with `X-Failure-Reason`,
 `X-Attempts` and `X-Correlation-Id` beside it. Nothing consumes that topic yet.
 
 To watch the claim scan instead of the Kafka path, stop the broker
-(`docker compose stop kafka`) and create a payout. The API still answers 201 and
-logs the failed publish at ERROR; the worker settles the payout within one
-`PAYOUT_WORKER_POLL_INTERVAL` anyway, because it reads the table.
+(`docker compose stop kafka`) and create a payout. The API still answers 201,
+the worker settles the payout within one `PAYOUT_WORKER_POLL_INTERVAL` because it
+reads the table, and the event waits in `outbox`. Start the broker again and it is
+published within a second or two, and the worker finds nothing left to claim.
+
+## Outbox configuration
+
+Both services read these, and both relay.
+
+| Property | Env | Default | What it decides |
+| --- | --- | --- | --- |
+| `payout.outbox.relay-enabled` | `PAYOUT_OUTBOX_RELAY_ENABLED` | `true` | Whether this process publishes from the table |
+| `payout.outbox.poll-interval` | `PAYOUT_OUTBOX_POLL_INTERVAL` | `1s` | The wait when no local commit wakes the relay, a dead broker included |
+| `payout.outbox.batch-size` | `PAYOUT_OUTBOX_BATCH_SIZE` | `100` | Records published per transaction |
+| `payout.outbox.retention` | `PAYOUT_OUTBOX_RETENTION` | `7d` | How long a published record is kept |
 
 ## Worker configuration
 

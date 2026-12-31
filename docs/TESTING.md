@@ -7,15 +7,15 @@ Back to the [README](../README.md).
 ./mvnw verify    # the above, plus Testcontainers integration tests
 ```
 
-126 unit, slice and embedded-Kafka tests run without Docker; 38 integration
-tests need it. `mvn verify` starts real PostgreSQL 16 containers, one for the
-API's tests and one for the worker's. Without Docker the integration tests are
+125 unit, slice and embedded-Kafka tests run without Docker; 51 integration
+tests need it. `mvn verify` starts real PostgreSQL 16 containers, one each for the
+API, the worker and the outbox. Without Docker the integration tests are
 skipped rather than failed, so `mvn test` is always runnable.
 
-Kafka is different: the producer and the consumer tests run an in-JVM KRaft
-broker through `spring-kafka-test`, so they run under `mvn test` on a machine
-with no Docker at all. There is nothing about a broker in a container those
-tests need. The database is the part that has to be the real thing.
+Kafka is different: every test that needs a broker runs an in-JVM KRaft one
+through `spring-kafka-test`, so the listener is tested under `mvn test` on a
+machine with no Docker at all. There is nothing about a broker in a container
+those tests need. The database is the part that has to be the real thing.
 
 The split is intentional. Unit tests cover the decisions a service makes,
 including the ones only reachable by simulating a lost race, by making the

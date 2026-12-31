@@ -13,11 +13,11 @@ explains. The eight that matter most:
    `PayoutApiIT` fires twelve simultaneous identical requests and asserts that
    exactly one row exists.
 
-2. **`PayoutService.create` is deliberately not `@Transactional`.** The recovery
-   path reads the database after catching a constraint violation, and inside an
-   active transaction that read fails, because the transaction is already marked
-   rollback only. Leaving each repository call to its own transaction is what
-   makes the recovery possible.
+2. **`PayoutService.create` is deliberately not `@Transactional`.** The
+   transaction covers exactly two inserts, the payout and its event. The recovery
+   path reads the database after catching a constraint violation, and inside the
+   violated transaction that read fails, because it is already marked rollback
+   only. Ending the transaction first is what makes the recovery possible.
 
 3. **`ddl-auto: validate`, with Flyway owning the schema.** `update` lets a
    mapping change rewrite production DDL in an order nobody reviewed. `validate`

@@ -4,6 +4,7 @@ import io.github.orlandol23.payout.contracts.PayoutTopics;
 import io.github.orlandol23.payout.worker.observability.QueueMetrics;
 import io.github.orlandol23.payout.worker.payout.ClaimedPayout;
 import io.github.orlandol23.payout.worker.payout.PayoutClaimRepository;
+import io.github.orlandol23.payout.worker.payout.PayoutProcessor;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.test.context.EmbeddedKafka;
@@ -43,6 +45,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * The claim statements against a real PostgreSQL.
@@ -67,7 +70,10 @@ import static org.assertj.core.api.Assertions.assertThat;
         // Every test here drives the repository directly. A scan running in the
         // background would claim the rows out from under them.
         "payout.worker.poll-enabled=false",
-        "payout.worker.stale-lock=5m"
+        "payout.worker.stale-lock=5m",
+        "payout.worker.settlement.latency=0ms",
+        // The outbox is read as a table here. Relaying it is OutboxRelayIT's job.
+        "payout.outbox.relay-enabled=false"
 })
 @Testcontainers
 @EmbeddedKafka(partitions = 1, topics = {PayoutTopics.PAYOUT_REQUESTED, PayoutTopics.PAYOUT_REQUESTED_DLT})
@@ -107,6 +113,9 @@ class PayoutWorkerIT {
     private PayoutClaimRepository repository;
 
     @Autowired
+    private PayoutProcessor processor;
+
+    @Autowired
     private JdbcTemplate jdbcTemplate;
 
     @Autowired
@@ -115,7 +124,7 @@ class PayoutWorkerIT {
     /** No transaction to roll back: these statements are the thing under test. */
     @BeforeEach
     void clearPayouts() {
-        jdbcTemplate.execute("TRUNCATE TABLE payouts");
+        jdbcTemplate.execute("TRUNCATE TABLE payouts, outbox");
     }
 
     // ------------------------------------------------------------------
@@ -129,6 +138,41 @@ class PayoutWorkerIT {
                 "SELECT script FROM flyway_schema_history WHERE success ORDER BY installed_rank", String.class);
 
         assertThat(applied).contains("V1__create_payouts_table.sql", "V2__payouts_claim_columns.sql");
+    }
+
+    // ------------------------------------------------------------------
+    // A failure and its dead letter
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("a rejected payout is FAILED and its dead letter is in the outbox, committed together")
+    void failureAndDeadLetterCommitTogether() {
+        UUID payoutId = pendingPayout(new BigDecimal("10.6600"), "BRL", NOW.minusSeconds(60));
+
+        processor.claimAndProcess(payoutId);
+
+        assertThat(statusOf(payoutId)).isEqualTo("FAILED");
+        assertThat(jdbcTemplate.queryForMap("SELECT topic, record_key, headers ->> 'X-Failure-Kind' AS kind FROM outbox"))
+                .containsEntry("topic", PayoutTopics.PAYOUT_REQUESTED_DLT)
+                .containsEntry("record_key", payoutId.toString())
+                .containsEntry("kind", "permanent");
+    }
+
+    @Test
+    @DisplayName("a dead letter that cannot be queued leaves the payout claimable, not silently FAILED")
+    void noFailureWithoutItsDeadLetter() {
+        UUID payoutId = pendingPayout(new BigDecimal("10.6600"), "BRL", NOW.minusSeconds(60));
+
+        jdbcTemplate.execute("ALTER TABLE outbox RENAME TO outbox_unavailable");
+        try {
+            assertThatThrownBy(() -> processor.claimAndProcess(payoutId)).isInstanceOf(DataAccessException.class);
+        } finally {
+            jdbcTemplate.execute("ALTER TABLE outbox_unavailable RENAME TO outbox");
+        }
+
+        // Still held by the lock of the attempt that broke. It goes stale and the
+        // scan takes the payout again, which is the ordinary recovery path.
+        assertThat(statusOf(payoutId)).isEqualTo("PROCESSING");
     }
 
     // ------------------------------------------------------------------

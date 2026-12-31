@@ -116,7 +116,7 @@ class PayoutApiIT {
      */
     @BeforeEach
     void clearPayoutsAndSubscribe() {
-        jdbcTemplate.execute("TRUNCATE TABLE payouts");
+        jdbcTemplate.execute("TRUNCATE TABLE payouts, outbox");
 
         Map<String, Object> props = new HashMap<>();
         props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, broker.getBrokersAsString());
@@ -481,6 +481,35 @@ class PayoutApiIT {
         assertThat(KafkaTestUtils.getRecords(consumer, Duration.ofSeconds(3)).isEmpty())
                 .as("nothing else reached the topic")
                 .isTrue();
+    }
+
+    @Test
+    @DisplayName("the record carries no Java type name, so the consumer is not coupled to our package layout")
+    void doesNotShipTheJavaTypeOnTheWire() {
+        post("""
+                {"amount": 10.00, "currency": "BRL"}
+                """, null, null);
+
+        ConsumerRecord<String, PayoutRequested> record =
+                KafkaTestUtils.getSingleRecord(consumer, PayoutTopics.PAYOUT_REQUESTED, Duration.ofSeconds(20));
+
+        assertThat(record.headers().lastHeader("__TypeId__")).isNull();
+    }
+
+    @Test
+    @DisplayName("a payout whose event cannot be queued does not exist, and the caller is told so")
+    void noPayoutWithoutItsEvent() {
+        jdbcTemplate.execute("ALTER TABLE outbox RENAME TO outbox_unavailable");
+        try {
+            ResponseEntity<JsonNode> response = post("""
+                    {"amount": 10.00, "currency": "BRL"}
+                    """, null, null);
+
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+            assertThat(countPayouts()).as("the insert was rolled back").isZero();
+        } finally {
+            jdbcTemplate.execute("ALTER TABLE outbox_unavailable RENAME TO outbox");
+        }
     }
 
     // ------------------------------------------------------------------

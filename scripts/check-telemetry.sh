@@ -3,7 +3,7 @@
 # Proves that the telemetry shows what the documentation says it shows:
 #
 #   1. one payout is one trace, from the HTTP request to the settlement
-#   2. that still holds when Kafka never delivered the event
+#   2. that still holds when Kafka is down and the claim scan does the work
 #   3. every panel on the dashboard has data behind it
 #
 # Runs against the compose stack and talks only to the API and to Grafana. Stops
@@ -53,7 +53,7 @@ eventually "payout $PAYOUT was not confirmed" confirmed "$PAYOUT"
 eventually "trace $TRACE does not hold both services" one_trace "$TRACE"
 ok "one trace, both services: $TRACE"
 
-printf '2. A payout whose event was never published\n'
+printf '2. A payout whose event cannot be published\n'
 docker compose stop kafka >/dev/null 2>&1
 TRACE=$(hex 16)
 PAYOUT=$(create_traced "$TRACE")

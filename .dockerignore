@@ -3,6 +3,7 @@
 *
 !pom.xml
 !payout-contracts
+!payout-outbox
 !payout-api
 !payout-worker
 **/target

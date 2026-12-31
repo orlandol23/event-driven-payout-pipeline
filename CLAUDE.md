@@ -34,7 +34,8 @@ Maven multi-module, Java 21, Spring Boot 4.2.1:
 | Module              | Responsibility                                          |
 | ------------------- | ------------------------------------------------------- |
 | `payout-contracts/` | Wire events and topic names. No logic, no framework.     |
-| `payout-api/`       | HTTP intake, idempotency, publishes `payout.requested`.  |
+| `payout-outbox/`    | The outbox table and the relay. Knows nothing of payouts. |
+| `payout-api/`       | HTTP intake, idempotency, queues `payout.requested`.     |
 | `payout-worker/`    | Consumes, claims, settles, retries, dead-letters.        |
 
 `payout-contracts` stays free of framework code. It is the shared vocabulary
@@ -48,8 +49,8 @@ docker compose up -d --build --wait                       # the whole stack
 ./scripts/demo.sh                                         # asserts the README walk-through
 ./scripts/check-telemetry.sh                              # asserts traces and dashboard; stops Kafka briefly
 docker compose up -d --wait postgres kafka kafka-ui       # infrastructure only
-./mvnw -B test                         # 126 tests, no Docker needed
-./mvnw -B verify                       # the above plus 38 Testcontainers ITs
+./mvnw -B test                         # 125 tests, no Docker needed
+./mvnw -B verify                       # the above plus 51 Testcontainers ITs
 ./mvnw -pl payout-api spring-boot:run  # migrates the schema, then serves HTTP
 ```
 
@@ -57,8 +58,8 @@ docker compose up -d --wait postgres kafka kafka-ui       # infrastructure only
 in-process KRaft broker from `spring-kafka-test`, not Testcontainers, so they
 need no Docker. `verify` adds the Testcontainers integration tests, which are
 PostgreSQL only; with no Docker daemon they are skipped by `@EnabledIf` and the
-failsafe output reports them per module (`Skipped: 19` for the API,
-`Skipped: 19` for the worker), never as one number. Seeing those means the
+failsafe output reports them per module (`Skipped: 9` for the outbox,
+`Skipped: 21` for the API, `Skipped: 21` for the worker), never as one number. Seeing those means the
 daemon is missing, not that the tests passed. CI runs on `ubuntu-latest`, which
 ships the daemon, so they run for real there.
 
@@ -85,6 +86,10 @@ added. The README stays under 150 lines: detail belongs in the document under
   honouring it, or the simulation demonstrates the opposite of the README.
 - Timestamps in that SQL come from the injected `Clock`, never from `now()`, so
   the retry backoff stays testable.
+- Nothing publishes to Kafka directly. A record goes through `Outbox.append`, in the
+  transaction of the change it announces, and `append` throws without one. The
+  relay marks rows one by one; never replace that with a cursor on the id, because
+  ids do not become visible in order. See `docs/adr/0001-transactional-outbox.md`.
 - The table is the source of truth; Kafka is a latency optimisation. The poller
   that sweeps due retries, stale locks and lost publishes is what makes that
   true. A change that assumes the event always arrives breaks the guarantee.

@@ -2,6 +2,7 @@ package io.github.orlandol23.payout.worker.payout;
 
 import io.github.orlandol23.payout.contracts.PayoutRequested;
 import io.github.orlandol23.payout.contracts.PayoutTopics;
+import io.github.orlandol23.payout.outbox.Outbox;
 import io.github.orlandol23.payout.worker.correlation.CorrelationId;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -33,6 +34,7 @@ import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.context.EmbeddedKafka;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -69,7 +71,9 @@ import static org.mockito.Mockito.verify;
         "payout.worker.settlement.latency=0ms",
         // This test is about the Kafka path. The claim scan would race it for
         // the same rows and prove nothing about the listener either way.
-        "payout.worker.poll-enabled=false"
+        "payout.worker.poll-enabled=false",
+        // No database here, so nothing for a relay to read. See InMemoryStorage.
+        "payout.outbox.relay-enabled=false"
 })
 @EmbeddedKafka(partitions = 1, topics = {PayoutTopics.PAYOUT_REQUESTED, PayoutTopics.PAYOUT_REQUESTED_DLT})
 class PayoutRequestedListenerTest {
@@ -93,6 +97,24 @@ class PayoutRequestedListenerTest {
         @Primary
         InMemoryPayoutClaimRepository inMemoryPayoutClaimRepository() {
             return new InMemoryPayoutClaimRepository(STALE_LOCK);
+        }
+
+        /** Straight to the broker: the table in between is OutboxRelayIT's subject. */
+        @Bean
+        @Primary
+        Outbox directOutbox(KafkaTemplate<String, String> kafkaTemplate) {
+            return outboxRecord -> {
+                ProducerRecord<String, String> record = new ProducerRecord<>(
+                        outboxRecord.topic(), outboxRecord.key(), outboxRecord.payload());
+                outboxRecord.headers().forEach((name, value) ->
+                        record.headers().add(name, value.getBytes(StandardCharsets.UTF_8)));
+                kafkaTemplate.send(record);
+            };
+        }
+
+        @Bean
+        TransactionOperations noTransactions() {
+            return TransactionOperations.withoutTransaction();
         }
     }
 

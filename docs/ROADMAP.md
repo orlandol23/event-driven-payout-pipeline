@@ -103,9 +103,9 @@ replayed without touching the database by hand.
 - [ ] `maven-wrapper.properties` with `distributionSha256Sum`.
 - [ ] Time-ordered primary keys (UUIDv7) if write volume ever makes the B-tree
   fragmentation the README describes measurable. Not before.
-- [ ] The outbox, or a documented decision not to have one. The README explains
-  what its absence costs and why the poller bounds it; a reviewer will still
-  ask. Either build it or turn the explanation into an ADR.
+- [x] The outbox, for the event and for the dead letter. The decision, and what the
+  earlier argument against it missed, is
+  [ADR 1](adr/0001-transactional-outbox.md).
 
 ## Phase 7: a caller
 

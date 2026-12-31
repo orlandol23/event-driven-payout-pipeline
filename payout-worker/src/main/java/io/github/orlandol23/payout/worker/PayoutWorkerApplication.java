@@ -8,7 +8,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 /**
  * Asynchronous half of the pipeline.
  *
- * <p>Day 3 scope: it claims payouts atomically, settles them through a simulated
+ * <p>It claims payouts atomically, settles them through a simulated
  * gateway, retries transient failures on a backoff schedule and dead letters
  * everything that will never settle. It reaches the {@code payouts} table
  * through one repository of hand written statements and never through the API's
@@ -21,14 +21,6 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  * claim scan, which is what lets the worker settle payouts whose Kafka event
  * never arrived; {@code payout.worker.poll-enabled} turns it off for tests that
  * have no database.
- *
- * <p>What lands here next:
- * <ul>
- *   <li>day 4: metrics, and structured logs carrying the correlation id this
- *       listener already puts in the MDC</li>
- *   <li>later: a consumer for {@code payout.requested.dlt}. Today the topic
- *       collects failures and nothing drains it</li>
- * </ul>
  */
 @SpringBootApplication
 @ConfigurationPropertiesScan

@@ -25,10 +25,9 @@ import java.util.List;
  * them:
  *
  * <ul>
- *   <li><strong>A publish that was lost.</strong> The API commits the row and
- *       then publishes; with no outbox, a broker that is down between the two
- *       leaves a {@code PENDING} row and no event. The README has always said
- *       the claim scan is what bounds that gap. This is the claim scan.</li>
+ *   <li><strong>An event that has not arrived.</strong> The outbox guarantees
+ *       that {@code payout.requested} is published eventually, not soon. While
+ *       the broker is down the event waits, and the payout does not have to.</li>
  *   <li><strong>A retry that has come due.</strong> A transient failure sets
  *       {@code next_attempt_at} minutes out. Nothing publishes a record when a
  *       timestamp passes, so somebody has to look.</li>

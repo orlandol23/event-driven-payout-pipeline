@@ -175,8 +175,8 @@
     },
     {
       "id": 4,
-      "title": "Messages the broker refused",
-      "description": "Events and dead letters that were not published. The scan covers a lost event; nothing covers a lost dead letter.",
+      "title": "Oldest unpublished record",
+      "description": "How long the outbox has been waiting for the broker. Nothing is lost while this climbs; it is published when the broker returns.",
       "type": "stat",
       "gridPos": {
         "h": 5,
@@ -190,7 +190,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
+          "unit": "s",
           "min": 0,
           "thresholds": {
             "mode": "absolute",
@@ -200,8 +200,12 @@
                 "value": null
               },
               {
+                "color": "orange",
+                "value": 10
+              },
+              {
                 "color": "red",
-                "value": 1
+                "value": 60
               }
             ]
           }
@@ -220,7 +224,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(payout_events_total{result=\"failed\"}) + sum(payout_dead_letters_total{result=\"failed\"})",
+          "expr": "max(payout_outbox_oldest_seconds)",
           "legendFormat": ""
         }
       ]

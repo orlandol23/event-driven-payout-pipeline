@@ -25,8 +25,9 @@ each promise stops. Back to the [README](../README.md).
 
 The flow:
 
-1. `POST /payouts` validates the request, writes it as `PENDING`, and publishes
-   `payout.requested` keyed by payout id.
+1. `POST /payouts` validates the request and commits a `PENDING` row together with
+   a `payout.requested` record in the outbox. The relay publishes it, keyed by
+   payout id.
 2. The worker consumes, claims the row atomically (one conditional `UPDATE`,
    which only a `PENDING` row that is due, or a `PROCESSING` row whose lock has
    gone stale, can match), settles it, and moves it to `CONFIRMED` or `FAILED`.
@@ -40,37 +41,28 @@ injectable, deterministic failure modes, which is what makes steps 3 and 4
 demonstrable from a `curl` command rather than merely described; see
 [Settlement is simulated](#settlement-is-simulated). No money moves.
 
-### There is no outbox, and here is what that costs
+### The outbox, and why the claim scan is still here
 
-The insert commits, then the event is published. They are two operations, not
-one, and nothing makes them atomic. If the broker is unreachable in the gap, the
-row exists as `PENDING`, the event does not, and the request still answers
-**201**.
+A payout and the event that announces it are written in one transaction: the row
+to `payouts`, the event to `outbox`. A relay reads that table and publishes. The
+worker does the same with a payout it gives up on, so `FAILED` and its dead letter
+are also one commit. Neither can exist without the other, whatever crashes.
 
-That answer stays truthful, because 201 has never meant the money moved: it
-means the request is durable and queued, and the row *is* the queue. The publish
-failure is logged at ERROR with the correlation id, and nothing republishes it.
+`POST /payouts` therefore never talks to Kafka. With the broker down it answers
+**201** exactly as fast, and that answer is truthful, because 201 has never meant
+the money moved: it means the request is durable and queued, and the row *is* the
+queue.
 
-The bound on the damage is the claim scan. The worker sweeps `payouts` for
-claimable rows every `payout.worker.poll-interval` regardless of what arrived
-over Kafka, so an event lost here delays a payout by the scan interval rather
-than losing it. That is the whole reason Kafka is a latency optimisation in this
-design and not the source of truth: turn the broker off entirely and every
-payout still settles, just later.
+The outbox promises that an event is published, not that it is published soon.
+The claim scan is what keeps a broker outage from becoming a payout outage: every
+`payout.worker.poll-interval` the worker sweeps `payouts` for claimable rows,
+whatever arrived over Kafka. Turn the broker off entirely and every payout still
+settles, just later. The scan is also the only way to find a retry that came due
+or a lock whose worker died, neither of which ever has an event.
 
-The alternative ordering is worse in the direction that matters. Publishing
-before the commit would let the worker receive an event for a row that never
-lands, and a consumer that cannot find its payout has nothing useful to do.
-Losing an event only delays work the database still knows about.
-
-A transactional outbox closes the gap properly: write the event to an
-`outbox` table in the same transaction as the payout and let a relay publish it.
-It is not here because it needs a relay, a table and its own failure modes, and
-because the claim scan already bounds the loss. Named here rather than left for
-a reviewer to find.
-
-`PayoutWorkerIT` pins this: a row nothing ever published an event for is picked
-up by the scan, which is exactly the shape of the failure above.
+[ADR 1](adr/0001-transactional-outbox.md) has the reasoning, including why an
+earlier version of this document argued that an outbox was not needed, and what
+that argument missed.
 
 ### Settlement is simulated
 
@@ -109,10 +101,9 @@ suite: nobody trusts it and everybody reruns it.
 - **Failure is bounded.** Transient failures get `payout.worker.max-attempts`
   attempts; permanent ones get one. Everything that will never settle ends on
   `payout.requested.dlt` with `X-Failure-Kind` saying which of the two it was.
-- **What it does not guarantee: that a dead letter was published.** The row is
-  marked `FAILED` first, so a broker outage between the two costs the alert and
-  not the outcome. Same gap as the missing outbox, bounded the same way, and in
-  [Known limitations](LIMITATIONS.md#known-limitations) rather than left to be discovered.
+- **A dead letter is never lost.** It is committed with the failure it announces
+  and published when the broker can take it. It may be published twice, so a
+  consumer deduplicates on the key.
 
 ## What "exactly once" actually means here
 
@@ -221,13 +212,14 @@ payout-platform/
 │   └── src/main/java/io/github/orlandol23/payout/contracts/
 │       ├── PayoutRequested  the event record, on both topics
 │       └── PayoutTopics     payout.requested and payout.requested.dlt
+├── payout-outbox/           the outbox table and the relay that publishes from it
 ├── payout-api/              HTTP edge
 │   └── src/main/java/io/github/orlandol23/payout/api/
 │       ├── config/          Clock bean
 │       ├── correlation/     correlation id filter and provider
 │       ├── error/           RFC 7807 handler and problem types
 │       ├── payout/          entity, repository, service, idempotency fingerprint
-│       │   └── events/      the payout.requested producer
+│       │   └── events/      the payout.requested record
 │       └── validation/      ISO 4217 constraint
 └── payout-worker/           consumer and settler
     └── src/main/java/io/github/orlandol23/payout/worker/
@@ -274,7 +266,7 @@ claim is a conditional update against it, so both services need it by
 construction. Splitting them would mean the API calls the worker to enqueue,
 which reintroduces exactly the synchronous coupling the design removes.
 
-The boundary is kept narrow instead: the worker touches `payouts` through five
-hand written statements and never through the API's JPA entity, which is
+The boundary is kept narrow instead: the worker touches `payouts` through a
+handful of hand written statements and never through the API's JPA entity, which is
 enforced by there being no JPA on its classpath.
 

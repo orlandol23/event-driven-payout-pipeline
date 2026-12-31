@@ -41,12 +41,11 @@ spring:
 
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
-    template:
-      # Puts a traceparent header on every record, next to the correlation id.
-      observation-enabled: true
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
-      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      # A string, because the outbox already holds the JSON that was decided in the
+      # transaction. It also means no Java type name can leak onto the wire.
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
       # Every in-sync replica must have the record before the broker
       # acknowledges it. acks=1 loses records when the leader dies before the
       # followers catch up, which for a payout means a request the caller was
@@ -59,10 +58,9 @@ spring:
         # since Kafka 3.0 and pointless to leave off.
         enable.idempotence: true
 
-        # The two settings that keep a dead broker out of the HTTP request.
-        # max.block.ms bounds how long send() waits for metadata or for buffer
-        # space before it throws; without it the default is 60 seconds of a
-        # request thread parked on a broker that is not coming back.
+        # The two settings that keep a dead broker from parking the outbox relay.
+        # It holds a transaction while it sends, so max.block.ms bounds how long
+        # send() waits for metadata before it throws. The default is 60 seconds.
         max.block.ms: 5000
         # delivery.timeout.ms bounds the whole asynchronous attempt, retries
         # included. Kafka requires it to be at least request.timeout.ms +
@@ -70,12 +68,6 @@ spring:
         # 30 second default would make the producer refuse to start.
         delivery.timeout.ms: 10000
         request.timeout.ms: 5000
-
-        # No __TypeId__ header. The consumer is told what type to expect by its
-        # own configuration, so shipping our class name on the wire would only
-        # couple the consumer to our package layout and break it the day this
-        # class moves.
-        spring.json.add.type.headers: false
 
   # Left off. This advice class builds the problem documents by hand so it can
   # attach the correlation id and the per-field errors; enabling both would mean
@@ -90,6 +82,16 @@ spring:
       # IO bound on PostgreSQL and on Kafka, which is precisely the workload
       # where a platform thread per request is wasted memory.
       enabled: true
+
+payout:
+  outbox:
+    # Both services write to the outbox and both relay from it, so either one can
+    # publish what the other left behind. A commit wakes the local relay at once;
+    # the interval bounds everything else, a broker coming back included.
+    relay-enabled: ${PAYOUT_OUTBOX_RELAY_ENABLED:true}
+    poll-interval: ${PAYOUT_OUTBOX_POLL_INTERVAL:1s}
+    batch-size: ${PAYOUT_OUTBOX_BATCH_SIZE:100}
+    retention: ${PAYOUT_OUTBOX_RETENTION:7d}
 
 server:
   port: ${PAYOUT_API_PORT:8080}
