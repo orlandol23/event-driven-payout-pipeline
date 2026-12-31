@@ -15,13 +15,11 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
-import tools.jackson.databind.json.JsonMapper;
 
 import javax.sql.DataSource;
 import java.math.BigDecimal;
@@ -201,10 +199,9 @@ class CrashRecoveryIT {
         assertThat(statusOf(payout)).as("out of attempts, although it was paid").isEqualTo("FAILED");
         assertThat(provider.paid).containsExactly(payout);
 
-        DeadLetterReplay replay = new DeadLetterReplay(JdbcClient.create(dataSource),
-                WorkerProcess.outbox(JdbcClient.create(dataSource), time), JsonMapper.builder().build(), time);
-        assertThat(replay.replay(payout, "ana", "provider is back")).isEqualTo(DeadLetterReplay.Result.QUEUED);
-        new WorkerProcess(dataSource, provider, time).receives(payout);
+        WorkerProcess next = new WorkerProcess(dataSource, provider, time);
+        assertThat(next.replays(payout)).isEqualTo(DeadLetterReplay.Result.QUEUED);
+        next.receives(payout);
 
         assertThat(statusOf(payout)).isEqualTo("CONFIRMED");
         assertThat(provider.paid).as("still one payment").containsExactly(payout);
