@@ -170,6 +170,13 @@ SELECT 'Calls for a payout already paid, because something was killed', count(*)
 SQL
 }
 
+recovery() { # RUN: how long the tail took, and what it was made of
+  ask "SELECT format(E'After the last payout was accepted, the last one to be confirmed took %s seconds and the last one to run out of attempts took %s.\n',
+                round(extract(epoch FROM max(updated_at) FILTER (WHERE status = 'CONFIRMED') - max(created_at))),
+                coalesce(round(extract(epoch FROM max(updated_at) FILTER (WHERE failure_kind = 'exhausted') - max(created_at))), 0))
+         FROM payouts WHERE correlation_id LIKE '$1-%'"
+}
+
 timings() { # RUN: "median / p95 / p99 | confirmed a second", from request to confirmation
   ask "SELECT concat_ws(' / ', round(1000 * percentile_cont(0.5) WITHIN GROUP (ORDER BY took)),
                                round(1000 * percentile_cont(0.95) WITHIN GROUP (ORDER BY took)),
@@ -225,9 +232,7 @@ load failure "$FAILURE_RATE" "$FAILURE_SECONDS" true >"$LOAD_RESULTS/failure-k6.
 LOAD=$!
 break_everything
 wait "$LOAD" || { cat "$LOAD_RESULTS/failure-k6.log"; fail 'the load of the failure run did not finish'; }
-LOAD_ENDED=$SECONDS
 await_drained failure
-RECOVERED=$((SECONDS - LOAD_ENDED))
 sleep 3 # The last records are published moments after the last payout is settled.
 
 AUDIT=$(audit_all)
@@ -247,7 +252,7 @@ AUDIT=$(audit_all)
   printf '\nThe client re-sent %s requests that got no good answer, under the same keys, and gave up on %s. ' \
     "$(client failure resent count)" "$(client failure abandoned count)"
   printf 'It was too busy re-sending to start %s others. ' "$(client failure dropped_iterations count)"
-  printf 'The last payout finished %s seconds after the load ended.\n\n' "$RECOVERED"
+  recovery failure
   printf '| In the failure run | |\n| --- | --- |\n'
   facts failure | table
 
