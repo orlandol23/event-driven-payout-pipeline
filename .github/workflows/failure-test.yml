@@ -1,0 +1,38 @@
+name: Load and failure test
+
+# Kills every part of the pipeline under load and counts what was lost. Its report
+# is on the run's summary page; docs/LOAD-AND-FAILURE.md quotes one of them.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push makes the measurement of an older one pointless.
+concurrency:
+  group: failure-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  failure-test:
+    name: Load and failure test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Load it, break it, count
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: ./scripts/failure-test.sh
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-test
+          path: build/load
+          if-no-files-found: ignore

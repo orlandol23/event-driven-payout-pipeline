@@ -98,6 +98,10 @@ spring:
       # worker. Without this, a full poll of slow settlements outlives any
       # reasonable grace period and the process is killed in the middle of one.
       immediate-stop: true
+      # Payouts settled at once per worker, each thread on partitions of its own.
+      # A settlement is nearly all waiting for the provider, so this is what sets
+      # the worker's throughput. More threads than partitions sit idle.
+      concurrency: ${PAYOUT_WORKER_CONCURRENCY:3}
       # Reads the traceparent header, so settling a payout continues the trace
       # that started with the HTTP request.
       observation-enabled: true
@@ -140,6 +144,7 @@ payout:
       latency: ${PAYOUT_WORKER_SETTLEMENT_LATENCY:200ms}
       transient-cents: ${PAYOUT_WORKER_SETTLEMENT_TRANSIENT_CENTS:13}
       permanent-cents: ${PAYOUT_WORKER_SETTLEMENT_PERMANENT_CENTS:66}
+      lost-answer-cents: ${PAYOUT_WORKER_SETTLEMENT_LOST_ANSWER_CENTS:77}
       rejected-currency: ${PAYOUT_WORKER_SETTLEMENT_REJECTED_CURRENCY:XTS}
 
 server:

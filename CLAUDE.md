@@ -48,10 +48,11 @@ and versioned separately.
 docker compose up -d --build --wait                       # the whole stack
 ./scripts/demo.sh                                         # asserts the README walk-through
 ./scripts/recovery-drill.sh                               # asserts the dead letter replay; restarts the worker
+./scripts/failure-test.sh                                 # load, then kills everything; six minutes, own stack
 ./scripts/check-telemetry.sh                              # asserts traces and dashboard; stops Kafka briefly
 docker compose up -d --wait postgres kafka kafka-ui       # infrastructure only
-./mvnw -B test                         # 142 tests, no Docker needed
-./mvnw -B verify                       # the above plus 61 Testcontainers ITs
+./mvnw -B test                         # 144 tests, no Docker needed
+./mvnw -B verify                       # the above plus 63 Testcontainers ITs
 ./mvnw -pl payout-api spring-boot:run  # migrates the schema, then serves HTTP
 ```
 
@@ -60,7 +61,7 @@ in-process KRaft broker from `spring-kafka-test`, not Testcontainers, so they
 need no Docker. `verify` adds the Testcontainers integration tests, which are
 PostgreSQL only; with no Docker daemon they are skipped by `@EnabledIf` and the
 failsafe output reports them per module (`Skipped: 9` for the outbox,
-`Skipped: 21` for the API, `Skipped: 31` for the worker), never as one number. Seeing those means the
+`Skipped: 21` for the API, `Skipped: 33` for the worker), never as one number. Seeing those means the
 daemon is missing, not that the tests passed. CI runs on `ubuntu-latest`, which
 ships the daemon, so they run for real there.
 
@@ -85,6 +86,10 @@ added. The README stays under 150 lines: detail belongs in the document under
   provider taking the money and the row recording it, and the row is then
   reclaimed and settled again on purpose. Keep `SimulatedSettlementGateway`
   honouring it, or the simulation demonstrates the opposite of the README.
+- `simulated_provider.calls` is the provider's side of the wall. The pipeline must never
+  read it; only the failure test does, to compare.
+- `docs/LOAD-AND-FAILURE.md` holds measured numbers with the machine they came from.
+  Replace them with a new report, never by hand.
 - Timestamps in that SQL come from the injected `Clock`, never from `now()`, so
   the retry backoff stays testable.
 - Nothing publishes to Kafka directly. A record goes through `Outbox.append`, in the
@@ -106,8 +111,8 @@ added. The README stays under 150 lines: detail belongs in the document under
 - `payouts.trace_parent` is how the claim scan continues a trace. A new way of
   claiming rows has to carry it, or its payouts drop out of the trace.
 - `SettlementGateway`'s simulated implementation has deliberately documented
-  failure modes: an amount ending in `.13` is transient, `.66` is permanent, and
-  currency `XTS` is permanent. Reviewers use them to exercise every path with
+  failure modes: an amount ending in `.13` is transient, `.66` is permanent, `.77` is
+  paid but answers with an error, and currency `XTS` is permanent. Reviewers use them to exercise every path with
   curl, so keep them working.
 - An `Idempotency-Key` replayed with a different body is a 422, not a replay of
   the original. Rows written before migration V2 have a NULL fingerprint and

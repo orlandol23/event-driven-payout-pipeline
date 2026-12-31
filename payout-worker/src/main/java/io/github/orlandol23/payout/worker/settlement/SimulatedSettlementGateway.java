@@ -1,5 +1,6 @@
 package io.github.orlandol23.payout.worker.settlement;
 
+import io.github.orlandol23.payout.worker.settlement.ProviderBooks.Refusal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -8,9 +9,6 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.time.Duration;
-import java.util.Set;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * A settlement provider that moves no money and fails on demand.
@@ -30,6 +28,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <tr><th>Request</th><th>Outcome</th><th>What the pipeline does</th></tr>
  *   <tr><td>amount ending in .13</td><td>transient</td>
  *       <td>retried on the backoff schedule, dead lettered when attempts run out</td></tr>
+ *   <tr><td>amount ending in .77</td><td>paid, but the answer is lost</td>
+ *       <td>retried, recognised by the provider, and CONFIRMED without a second payment</td></tr>
  *   <tr><td>amount ending in .66</td><td>permanent</td>
  *       <td>failed and dead lettered immediately, with no retry</td></tr>
  *   <tr><td>currency XTS</td><td>permanent</td>
@@ -42,12 +42,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * it is a test nobody trusts and everybody reruns.
  *
  * <p>It also honours the idempotency contract on {@link SettlementGateway}: a
- * payout id it has already settled is not settled again. That is the half of
- * the pipeline's exactly-once story that lives outside this codebase, and a
- * simulation that quietly paid twice would demonstrate the opposite of what the
- * README claims while every test still passed. The set is in memory and per
- * process, which is the honest limit of a stand-in: a real provider remembers
- * across restarts, and until there is one, so does the failure mode.
+ * payout id it has already paid is not paid again, and it remembers across
+ * restarts because {@link ProviderBooks} does. That is the half of the pipeline's
+ * exactly-once story that lives outside this codebase, and a simulation that
+ * quietly paid twice would demonstrate the opposite of what the README claims
+ * while every test still passed.
  */
 @Component
 public class SimulatedSettlementGateway implements SettlementGateway {
@@ -59,23 +58,11 @@ public class SimulatedSettlementGateway implements SettlementGateway {
     private static final BigInteger ONE_HUNDRED = BigInteger.valueOf(100);
 
     private final SettlementProperties properties;
+    private final ProviderBooks books;
 
-    /**
-     * Payout ids this process has already settled.
-     *
-     * <p>Concurrent because the Kafka listener and the claim scan settle on
-     * different threads, and the whole point of this set is the case where two
-     * of them reach the same payout.
-     */
-    private final Set<UUID> settled = ConcurrentHashMap.newKeySet();
-
-    public SimulatedSettlementGateway(SettlementProperties properties) {
+    SimulatedSettlementGateway(SettlementProperties properties, ProviderBooks books) {
         this.properties = properties;
-    }
-
-    /** How many distinct payouts this process has settled. For tests and the demo. */
-    public int settledCount() {
-        return settled.size();
+        this.books = books;
     }
 
     @Override
@@ -83,36 +70,52 @@ public class SimulatedSettlementGateway implements SettlementGateway {
         // Before the pause, not after: a duplicate should be cheap, and a
         // provider that already holds the result does not go back to the network
         // for it.
-        if (settled.contains(instruction.payoutId())) {
-            log.info("Payout {} was already settled by this provider; returning the first result (simulated idempotency)",
-                    instruction.payoutId());
+        if (books.hasPaid(instruction)) {
+            answerAgain(instruction);
             return;
         }
 
         pause(properties.latency());
 
         if (properties.rejectedCurrency().equalsIgnoreCase(instruction.currency())) {
+            books.refuse(instruction, Refusal.REJECTED);
             throw new SettlementRejectedException(
                     "Currency %s is not supported by this provider".formatted(instruction.currency()));
         }
 
         int cents = lastCentDigits(instruction.amount());
         if (cents == properties.transientCents()) {
+            books.refuse(instruction, Refusal.UNAVAILABLE);
             throw new SettlementUnavailableException(
                     "Settlement provider is unavailable, try again later (simulated for .%02d)".formatted(cents));
         }
         if (cents == properties.permanentCents()) {
+            books.refuse(instruction, Refusal.REJECTED);
             throw new SettlementRejectedException(
                     "Settlement was rejected by the provider (simulated for .%02d)".formatted(cents));
         }
 
-        // Recorded only on the success path. A rejected or unavailable attempt
-        // moved no money, so a retry of it has to reach the provider for real:
-        // remembering failures here would turn the transient failure mode into a
-        // payout that can never succeed.
-        settled.add(instruction.payoutId());
+        // Only a payment is remembered as an answer. A rejected or unavailable
+        // attempt moved no money, so a retry of it has to reach the provider for
+        // real: remembering failures here would turn the transient failure mode
+        // into a payout that can never succeed.
+        if (!books.pay(instruction)) {
+            log.info("Payout {} was paid by a simultaneous call (simulated idempotency)", instruction.payoutId());
+            return;
+        }
         log.info("Settled payout {} for {} {} (simulated)",
                 instruction.payoutId(), instruction.amount(), instruction.currency());
+
+        if (cents == properties.lostAnswerCents()) {
+            throw new SettlementUnavailableException(
+                    "The connection dropped before the provider answered (simulated for .%02d)".formatted(cents));
+        }
+    }
+
+    private void answerAgain(SettlementInstruction instruction) {
+        books.pay(instruction); // Moves nothing, and is how the repetition gets written down.
+        log.info("Payout {} was already settled by this provider; returning the first result (simulated idempotency)",
+                instruction.payoutId());
     }
 
     /**

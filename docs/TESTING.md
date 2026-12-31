@@ -7,7 +7,7 @@ Back to the [README](../README.md).
 ./mvnw verify    # the above, plus Testcontainers integration tests
 ```
 
-142 unit, slice and embedded-Kafka tests run without Docker; 61 integration
+144 unit, slice and embedded-Kafka tests run without Docker; 63 integration
 tests need it. `mvn verify` starts real PostgreSQL 16 containers, one each for the
 API, the worker and the outbox. Without Docker the integration tests are
 skipped rather than failed, so `mvn test` is always runnable.
@@ -40,6 +40,12 @@ The worker's Kafka tests swap PostgreSQL for a map and keep everything else:
 real listener, real claim logic, real settlement, real dead letter. That proves
 the pipeline without Docker and proves nothing about the SQL, which is exactly
 the division of labour intended.
+
+### Under load, with everything dying
+
+`scripts/failure-test.sh` measures the compose stack and then kills each part of it.
+It is a test: it fails when a payout is lost or paid without the pipeline knowing.
+[Load and failure](LOAD-AND-FAILURE.md) explains it and holds the last report.
 
 ### CI
 

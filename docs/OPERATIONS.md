@@ -235,6 +235,7 @@ overridable by environment variable. All of them are in `.env.example`.
 | `payout.worker.poll-interval` | `PAYOUT_WORKER_POLL_INTERVAL` | `15s` | How often the claim scan runs |
 | `payout.worker.poll-batch-size` | `PAYOUT_WORKER_POLL_BATCH_SIZE` | `50` | Rows one scan claims |
 | `payout.worker.poll-enabled` | `PAYOUT_WORKER_POLL_ENABLED` | `true` | Whether the scan exists at all |
+| `spring.kafka.listener.concurrency` | `PAYOUT_WORKER_CONCURRENCY` | `3` | Payouts one worker settles at once from Kafka; more than there are partitions is idle threads |
 | `spring.kafka.consumer.max-poll-records` | `PAYOUT_WORKER_MAX_POLL_RECORDS` | `50` | Records one poll returns; times the settlement timeout, it must be shorter than five minutes |
 | `payout.worker.settlement.*` | `PAYOUT_WORKER_SETTLEMENT_*` | see above | Latency and the simulated failure triggers |
 

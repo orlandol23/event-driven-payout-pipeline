@@ -75,12 +75,13 @@ controls freely and the API already validates:
 | Request | Provider answers | What the pipeline does |
 | --- | --- | --- |
 | amount ending in `.13` | transient failure | retried after 1 min, 5 min, then 30 min, until the attempt budget runs out, then `FAILED` + dead letter `exhausted` |
+| amount ending in `.77` | paid, and the answer is lost | retried after 1 minute, recognised by the provider, `CONFIRMED` without a second payment |
 | amount ending in `.66` | permanent rejection | `FAILED` and dead lettered `permanent` immediately, with no retry |
 | currency `XTS` | permanent rejection | the same, reachable without picking a special amount |
 | anything else | success | `CONFIRMED` after `payout.worker.settlement.latency` |
 
 `XTS` is the code ISO 4217 reserves for testing, so it passes the API's currency
-validation and fails at settlement rather than at the edge. All four rows are
+validation and fails at settlement rather than at the edge. All five rows are
 configurable under `payout.worker.settlement.*`, so none of this is baked in.
 
 Deterministic rather than random on purpose. A gateway that fails one call in
@@ -135,10 +136,11 @@ the safer direction.
 than as a suggestion. `SimulatedSettlementGateway` honours it, so the simulation
 demonstrates the guarantee instead of quietly contradicting it.
 
-**Where it is still thin.** The simulated gateway remembers settled ids in
-process memory, so a restart forgets them. A real provider remembers across
-restarts; until there is one, that difference is a property of the stand-in and
-is named here rather than left to be discovered.
+The simulated provider keeps its own books, one row per call, in the schema
+`simulated_provider`. Nothing in the pipeline reads them. They are what makes the
+promise checkable: `.77` pays and drops the connection, and the books show one payment
+and one repeated call. [Load and failure](LOAD-AND-FAILURE.md) compares both sides after
+killing everything.
 
 **An answer that never comes is the same unknown.** The provider has
 `payout.worker.settlement-timeout` to respond. After that the worker does not know

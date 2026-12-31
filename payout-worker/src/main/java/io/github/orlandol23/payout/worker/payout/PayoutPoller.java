@@ -81,7 +81,12 @@ public class PayoutPoller {
     }
 
     /**
-     * Claims and settles one batch.
+     * Claims and settles batches until one comes back short.
+     *
+     * <p>A full batch means there is more, and waiting an interval before taking it
+     * is time a payout spends for nothing. It never matters on a good day. After an
+     * outage of the broker or the database the scan is what drains the backlog, and
+     * then the wait was most of the recovery.
      *
      * <p>{@code fixedDelay}, not {@code fixedRate}. The delay is measured from
      * the end of the previous scan, so a batch that takes longer than the
@@ -95,8 +100,16 @@ public class PayoutPoller {
     @Scheduled(fixedDelayString = "${payout.worker.poll-interval}",
             initialDelayString = "${payout.worker.poll-interval}")
     public void claimDuePayouts() {
+        int claimed;
+        do {
+            claimed = claimBatch();
+        } while (claimed == properties.pollBatchSize() && !stopping);
+    }
+
+    /** @return how many rows it claimed, whatever became of them */
+    private int claimBatch() {
         if (stopping) {
-            return;
+            return 0;
         }
         List<ClaimedPayout> due;
         try {
@@ -106,11 +119,11 @@ public class PayoutPoller {
             // task. Nothing is lost by failing here: every row it would have
             // claimed is still exactly where it was, and the next scan finds it.
             log.error("Claim scan failed; the rows it would have claimed are unchanged", failure);
-            return;
+            return 0;
         }
 
         if (due.isEmpty()) {
-            return;
+            return 0;
         }
 
         metrics.claimed(PayoutMetrics.Source.SCAN, due.size());
@@ -138,6 +151,7 @@ public class PayoutPoller {
                 MDC.remove(CorrelationId.MDC_KEY);
             }
         }
+        return due.size();
     }
 
     /**

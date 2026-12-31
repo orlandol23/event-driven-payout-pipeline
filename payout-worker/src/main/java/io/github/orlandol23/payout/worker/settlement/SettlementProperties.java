@@ -20,6 +20,9 @@ import java.time.Duration;
  *                         transiently and is retried
  * @param permanentCents   an amount whose last two cent digits are this fails
  *                         permanently and is dead lettered immediately
+ * @param lostAnswerCents  an amount whose last two cent digits are this is paid,
+ *                         and then the connection drops. The worker cannot tell
+ *                         it from an outage, which is the point of having it
  * @param rejectedCurrency a currency that is always rejected. Defaults to XTS,
  *                         the code ISO 4217 reserves for testing, so it passes
  *                         the API's currency validation and fails at settlement
@@ -30,5 +33,6 @@ public record SettlementProperties(
         @DefaultValue("200ms") Duration latency,
         @DefaultValue("13") int transientCents,
         @DefaultValue("66") int permanentCents,
+        @DefaultValue("77") int lostAnswerCents,
         @DefaultValue("XTS") String rejectedCurrency) {
 }
