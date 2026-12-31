@@ -129,7 +129,7 @@ class PayoutWorkerIT {
     /** No transaction to roll back: these statements are the thing under test. */
     @BeforeEach
     void clearPayouts() {
-        jdbcTemplate.execute("TRUNCATE TABLE payouts, outbox, payout_replays");
+        jdbcTemplate.execute("TRUNCATE TABLE payouts, outbox, payout_replays, ledger_transfers");
     }
 
     // ------------------------------------------------------------------

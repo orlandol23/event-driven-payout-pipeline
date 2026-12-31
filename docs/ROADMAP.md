@@ -114,6 +114,14 @@ replayed without touching the database by hand.
   earlier argument against it missed, is
   [ADR 1](adr/0001-transactional-outbox.md).
 
+## Load, failure and money
+
+- [x] A provider that remembers across restarts, so that "paid once" can be checked.
+- [x] A test that kills workers, broker, API and database under load and counts what was
+  lost: [Load and failure](LOAD-AND-FAILURE.md).
+- [x] A double-entry ledger kept by the database, and a daily reconciliation with the
+  provider: [The ledger](LEDGER.md).
+
 ## Phase 7: a caller
 
 - [ ] Authentication on the intake (API keys per caller is enough), and with

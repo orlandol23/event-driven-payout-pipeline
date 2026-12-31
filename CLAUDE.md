@@ -51,8 +51,8 @@ docker compose up -d --build --wait                       # the whole stack
 ./scripts/failure-test.sh                                 # load, then kills everything; six minutes, own stack
 ./scripts/check-telemetry.sh                              # asserts traces and dashboard; stops Kafka briefly
 docker compose up -d --wait postgres kafka kafka-ui       # infrastructure only
-./mvnw -B test                         # 143 tests, no Docker needed
-./mvnw -B verify                       # the above plus 63 Testcontainers ITs
+./mvnw -B test                         # 148 tests, no Docker needed
+./mvnw -B verify                       # the above plus 72 Testcontainers ITs
 ./mvnw -pl payout-api spring-boot:run  # migrates the schema, then serves HTTP
 ```
 
@@ -61,7 +61,7 @@ in-process KRaft broker from `spring-kafka-test`, not Testcontainers, so they
 need no Docker. `verify` adds the Testcontainers integration tests, which are
 PostgreSQL only; with no Docker daemon they are skipped by `@EnabledIf` and the
 failsafe output reports them per module (`Skipped: 9` for the outbox,
-`Skipped: 21` for the API, `Skipped: 33` for the worker), never as one number. Seeing those means the
+`Skipped: 22` for the API, `Skipped: 41` for the worker), never as one number. Seeing those means the
 daemon is missing, not that the tests passed. CI runs on `ubuntu-latest`, which
 ships the daemon, so they run for real there.
 
@@ -90,6 +90,11 @@ added. The README stays under 150 lines: detail belongs in the document under
   read it; only the failure test does, to compare.
 - `docs/LOAD-AND-FAILURE.md` holds measured numbers with the machine they came from.
   Replace them with a new report, never by hand.
+- Every statement that ends or restarts a payout also posts to `ledger_transfers`, in the
+  same statement. A new transition needs its movement, and a new kind of movement needs
+  a migration, because the allowed ones are a check constraint. See `docs/LEDGER.md`.
+- The reconciliation reads the ledger and the provider and never the `payouts` table.
+  That independence is its value.
 - Timestamps in that SQL come from the injected `Clock`, never from `now()`, so
   the retry backoff stays testable.
 - Nothing publishes to Kafka directly. A record goes through `Outbox.append`, in the

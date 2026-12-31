@@ -70,15 +70,23 @@ public class DeadLetterReplay {
                FOR UPDATE
             """;
 
-    /** Attempts start again from zero: the budget was spent on an outage that is presumably over. */
+    /**
+     * Attempts start again from zero, because the budget was spent on an outage that
+     * is presumably over, and the client's money is set aside again.
+     */
     private static final String REQUEUE = """
-            UPDATE payouts
-               SET status          = 'PENDING',
-                   attempts        = 0,
-                   failure_kind    = NULL,
-                   next_attempt_at = NULL,
-                   updated_at      = :now
-             WHERE id = :id
+            WITH requeued AS (
+                UPDATE payouts
+                   SET status          = 'PENDING',
+                       attempts        = 0,
+                       failure_kind    = NULL,
+                       next_attempt_at = NULL,
+                       updated_at      = :now
+                 WHERE id = :id
+                RETURNING id, amount, currency
+            )
+            INSERT INTO ledger_transfers (payout_id, kind, debit_account, credit_account, amount, currency, posted_at)
+            SELECT id, 'replayed', 'client:funds', 'payouts:in_flight', amount, currency, :now FROM requeued
             """;
 
     private static final String RECORD = """

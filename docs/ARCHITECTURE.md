@@ -104,6 +104,8 @@ suite: nobody trusts it and everybody reruns it.
   `payout.requested.dlt` with `X-Failure-Kind` saying which of the two it was.
 - **A dead letter can be put back.** An exhausted payout is replayed under the same id,
   so a provider that had paid it says so instead of paying again.
+- **A state change and its money move together.** Confirming or failing a payout posts
+  to the ledger in the same SQL statement.
 - **A dead letter is never lost.** It is committed with the failure it announces
   and published when the broker can take it. It may be published twice, so a
   consumer deduplicates on the key.
@@ -185,6 +187,9 @@ CREATE INDEX ix_payouts_claimable
     ON payouts (created_at) WHERE status IN ('PENDING', 'PROCESSING');
 ```
 
+Three more tables hang off it: `outbox`, `payout_replays` and `ledger_transfers`, which
+is described in [The ledger](LEDGER.md).
+
 This table is also the work queue, and the claim is the whole concurrency
 design:
 
@@ -216,7 +221,8 @@ payout-platform/
 ├── pom.xml                  aggregator: Spring Boot BOM, build plugins
 ├── Dockerfile               one build, one image per service
 ├── docker-compose.yml       PostgreSQL, Kafka, kafka-ui, the API and the worker
-├── scripts/demo.sh          the README walk-through, asserted; CI runs it
+├── scripts/                 the walk-through, the recovery drill and the failure test; CI runs them
+├── load/                    the k6 client of the failure test
 ├── observability/           the Grafana dashboard, loaded at startup
 ├── docs/                    everything the README links to
 ├── payout-contracts/        the wire contract, and nothing else
@@ -239,6 +245,7 @@ payout-platform/
         ├── payout/          the listener, the claim statements, the processor,
         │                    the backoff ladder, the claim scan, the dead letter
         ├── recovery/        the dead letter list and the replay
+        ├── reconciliation/  the ledger against the provider, daily
         └── settlement/      the gateway, its deadline, the simulated provider, the taxonomy
 ```
 

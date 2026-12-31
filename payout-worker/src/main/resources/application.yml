@@ -137,6 +137,8 @@ payout:
     poll-interval: ${PAYOUT_WORKER_POLL_INTERVAL:15s}
     poll-batch-size: ${PAYOUT_WORKER_POLL_BATCH_SIZE:50}
     poll-enabled: ${PAYOUT_WORKER_POLL_ENABLED:true}
+    # When yesterday is compared with the provider, in UTC. "-" turns it off.
+    reconciliation-cron: ${PAYOUT_WORKER_RECONCILIATION_CRON:0 0 2 * * *}
     settlement:
       # No money moves. The amounts below select the outcome deterministically,
       # so every branch of the retry policy is reachable from a curl command.
@@ -160,7 +162,7 @@ management:
         # no scrape endpoint to expose. deadletters lists failed payouts and puts
         # them back in the queue, so this port belongs behind whatever keeps
         # operators in and everybody else out.
-        include: health,info,deadletters
+        include: health,info,deadletters,reconciliation
   endpoint:
     health:
       probes:

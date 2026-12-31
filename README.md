@@ -83,6 +83,7 @@ broker off and every payout still settles, one scan interval later.
 | A worker dies holding a payout? | Its lock goes stale and the scan hands the row to another worker |
 | The broker is down? | The API still answers 201. The event waits in an outbox committed with the payout, and the scan settles the row meanwhile |
 | A provider that keeps failing? | A bounded attempt budget, then a dead letter that says why, and a replay that keeps the payout id |
+| Everything worked and it is still wrong? | A double-entry ledger is reconciled with the provider every night |
 
 Each of these, and every other failure this pipeline is known to have, is matched to
 the test that proves it in [What happens when it breaks](docs/FAILURES.md).
@@ -101,6 +102,7 @@ and a duplicated payout is a refund request.
 | [API reference](docs/API.md) | Requests, responses, the idempotency contract, every error type |
 | [Running and operating it](docs/OPERATIONS.md) | Services on the host, watching failures happen, configuration |
 | [What happens when it breaks](docs/FAILURES.md) | Every failure, the outcome, and its test |
+| [The ledger](docs/LEDGER.md) | Where the money is, and the daily check against the provider |
 | [Events](docs/EVENTS.md) | What is on each topic, and the rule for changing it |
 | [Observability](docs/OBSERVABILITY.md) | The dashboard, one trace per payout, and what to look at first |
 | [Testing](docs/TESTING.md) | What each layer of tests proves, and what it does not |
@@ -110,8 +112,8 @@ and a duplicated payout is a refund request.
 ## Development
 
 ```bash
-./mvnw test      # 143 unit, web slice and embedded Kafka tests, no Docker needed
-./mvnw verify    # the above, plus 63 integration tests against real PostgreSQL
+./mvnw test      # 148 unit, web slice and embedded Kafka tests, no Docker needed
+./mvnw verify    # the above, plus 72 integration tests against real PostgreSQL
 ```
 
 CI runs `verify` and then the two commands at the top of this page, against the

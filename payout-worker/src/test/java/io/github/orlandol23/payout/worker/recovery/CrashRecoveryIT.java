@@ -8,7 +8,9 @@ import io.github.orlandol23.payout.worker.settlement.SettlementGateway;
 import io.github.orlandol23.payout.worker.settlement.SettlementInstruction;
 import io.github.orlandol23.payout.worker.settlement.SettlementRejectedException;
 import io.github.orlandol23.payout.worker.settlement.SettlementUnavailableException;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -87,7 +89,16 @@ class CrashRecoveryIT {
 
     @BeforeEach
     void emptyTheTables() {
-        jdbc.execute("TRUNCATE TABLE payouts, outbox, payout_replays");
+        jdbc.execute("TRUNCATE TABLE payouts, outbox, payout_replays, ledger_transfers");
+    }
+
+    /** Whatever died on the way, a payout that is over has no money left in flight. */
+    @AfterEach
+    void theLedgerIsSettled() {
+        assertThat(jdbc.queryForList(
+                "SELECT balance FROM ledger_balances WHERE account = 'payouts:in_flight'", BigDecimal.class))
+                .singleElement(InstanceOfAssertFactories.BIG_DECIMAL)
+                .isZero();
     }
 
     @Test
@@ -230,6 +241,10 @@ class CrashRecoveryIT {
                 INSERT INTO payouts (id, amount, currency, status, correlation_id, attempts, created_at, updated_at)
                 VALUES (?, ?, 'BRL', 'PENDING', 'corr-abc-123', 0, ?, ?)
                 """, payoutId, AMOUNT, now, now);
+        jdbc.update("""
+                INSERT INTO ledger_transfers (payout_id, kind, debit_account, credit_account, amount, currency, posted_at)
+                VALUES (?, 'accepted', 'client:funds', 'payouts:in_flight', ?, 'BRL', ?)
+                """, payoutId, AMOUNT, now);
         return payoutId;
     }
 

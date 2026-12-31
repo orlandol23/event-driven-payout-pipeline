@@ -116,7 +116,7 @@ class PayoutApiIT {
      */
     @BeforeEach
     void clearPayoutsAndSubscribe() {
-        jdbcTemplate.execute("TRUNCATE TABLE payouts, outbox, payout_replays");
+        jdbcTemplate.execute("TRUNCATE TABLE payouts, outbox, payout_replays, ledger_transfers");
 
         Map<String, Object> props = new HashMap<>();
         props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, broker.getBrokersAsString());
@@ -494,6 +494,23 @@ class PayoutApiIT {
                 KafkaTestUtils.getSingleRecord(consumer, PayoutTopics.PAYOUT_REQUESTED, Duration.ofSeconds(20));
 
         assertThat(record.headers().lastHeader("__TypeId__")).isNull();
+    }
+
+    @Test
+    @DisplayName("accepting a payout sets the client's money aside in the ledger, and a replay does not do it twice")
+    void acceptingPostsToTheLedger() {
+        String body = """
+                {"amount": 10.00, "currency": "BRL"}
+                """;
+        post(body, "ledger-key", null);
+        post(body, "ledger-key", null);
+
+        assertThat(jdbcTemplate.queryForList("SELECT kind, debit_account, credit_account FROM ledger_transfers"))
+                .singleElement()
+                .satisfies(transfer -> assertThat(transfer)
+                        .containsEntry("kind", "accepted")
+                        .containsEntry("debit_account", "client:funds")
+                        .containsEntry("credit_account", "payouts:in_flight"));
     }
 
     @Test
