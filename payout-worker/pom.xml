@@ -12,7 +12,7 @@
 
     <artifactId>payout-worker</artifactId>
     <name>payout-worker</name>
-    <description>Asynchronous consumer: reads payout.requested; claims and settles from day 3</description>
+    <description>Asynchronous consumer: reads payout.requested, claims, settles, retries</description>
 
     <dependencies>
         <!--
@@ -28,7 +28,7 @@
 
         <!--
           spring-boot-starter-web is here because the worker exposes an HTTP
-          health endpoint for container orchestrator probes and, from day 4, a
+          health endpoint for container orchestrator probes and, later, for a
           Prometheus scrape endpoint. It serves no business traffic.
         -->
         <dependency>

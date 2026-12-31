@@ -1,10 +1,14 @@
-# Local development stack: PostgreSQL, a single node Kafka broker and a UI to
-# look inside it.
+# The whole pipeline: PostgreSQL, Kafka, kafka-ui, the API and the worker.
 #
-#   cp .env.example .env
-#   docker compose up -d
-#   mvn -pl payout-api spring-boot:run
-#   mvn -pl payout-worker spring-boot:run
+#   docker compose up -d --build --wait
+#   ./scripts/demo.sh
+#
+# To run the services from an IDE instead, start only what they depend on:
+#
+#   docker compose up -d --wait postgres kafka kafka-ui
+#
+# Every port is published on 127.0.0.1. There is no authentication here and the
+# passwords are defaults, so nothing should answer from another machine.
 
 name: payout-platform
 
@@ -24,7 +28,7 @@ services:
       # every developer machine and CI.
       POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -84,7 +88,7 @@ services:
       # url-safe base64 UUID; kafka-storage format rejects anything else.
       CLUSTER_ID: f50cLjpLTF2Ob6CxwtPk9Q
     ports:
-      - "${KAFKA_PORT:-9092}:9092"
+      - "127.0.0.1:${KAFKA_PORT:-9092}:9092"
     # No volume, deliberately. The broker's log is scratch here: the payouts
     # table is the durable copy of every request, which is the same argument the
     # README makes for Kafka being a latency optimisation rather than the source
@@ -106,7 +110,8 @@ services:
     # Read only in practice, and only ever pointed at this local broker: it is
     # here to look at payout.requested, its partitions and its consumer group
     # lag while developing, not to administer anything.
-    image: provectuslabs/kafka-ui:v0.7.2
+    # The maintained fork; the original project stopped releasing.
+    image: kafbat/kafka-ui:v1.5.1
     container_name: payout-kafka-ui
     restart: unless-stopped
     environment:
@@ -115,13 +120,68 @@ services:
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:19092
       DYNAMIC_CONFIG_ENABLED: "false"
     ports:
-      - "${KAFKA_UI_PORT:-8090}:8080"
+      - "127.0.0.1:${KAFKA_UI_PORT:-8090}:8080"
     depends_on:
       kafka:
         # Not just "started". kafka-ui polls on boot and caches a failure, so
         # starting it against a broker that is not serving yet leaves a UI that
         # says the cluster is offline until it is restarted.
         condition: service_healthy
+    networks:
+      - payout-net
+
+  payout-api:
+    build:
+      context: .
+      target: payout-api
+    image: payout-api:local
+    restart: unless-stopped
+    environment: &service-environment
+      PAYOUT_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-payout}
+      PAYOUT_DB_USERNAME: ${POSTGRES_USER:-payout}
+      PAYOUT_DB_PASSWORD: ${POSTGRES_PASSWORD:-payout}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      PAYOUT_LOG_LEVEL: ${PAYOUT_LOG_LEVEL:-INFO}
+    ports:
+      - "127.0.0.1:${PAYOUT_API_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      # The API starts without a broker and answers 201 without one too. This
+      # is here so a first run shows the fast path, not the claim scan.
+      kafka:
+        condition: service_healthy
+    healthcheck: &service-healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/actuator/health/readiness"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    networks:
+      - payout-net
+
+  payout-worker:
+    # No container_name, so that --scale payout-worker=3 works. The published
+    # port is ephemeral for the same reason: three replicas cannot share one.
+    build:
+      context: .
+      target: payout-worker
+    image: payout-worker:local
+    restart: unless-stopped
+    environment:
+      <<: *service-environment
+      PAYOUT_WORKER_MAX_ATTEMPTS: ${PAYOUT_WORKER_MAX_ATTEMPTS:-5}
+      PAYOUT_WORKER_POLL_INTERVAL: ${PAYOUT_WORKER_POLL_INTERVAL:-15s}
+    ports:
+      - "127.0.0.1::8081"
+    depends_on:
+      # Healthy, not started: the API migrates the schema before it reports
+      # ready, and the worker must never meet a database without its columns.
+      payout-api:
+        condition: service_healthy
+    healthcheck:
+      <<: *service-healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8081/actuator/health/readiness"]
     networks:
       - payout-net
 
