@@ -116,7 +116,7 @@ class PayoutApiIT {
      */
     @BeforeEach
     void clearPayoutsAndSubscribe() {
-        jdbcTemplate.execute("TRUNCATE TABLE payouts, outbox");
+        jdbcTemplate.execute("TRUNCATE TABLE payouts, outbox, payout_replays");
 
         Map<String, Object> props = new HashMap<>();
         props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, broker.getBrokersAsString());

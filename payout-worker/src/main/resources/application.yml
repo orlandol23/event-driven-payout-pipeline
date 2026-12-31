@@ -1,6 +1,17 @@
 spring:
   application:
     name: payout-worker
+  lifecycle:
+    # What a stopping worker gets to finish the payouts in its hands. Longer than a
+    # settlement may take, and shorter than the time the orchestrator allows before
+    # it kills the process: docker-compose.yml sets stop_grace_period to match.
+    timeout-per-shutdown-phase: 30s
+  task:
+    scheduling:
+      shutdown:
+        # Wait for the claim scan instead of abandoning it mid-payout.
+        await-termination: true
+        await-termination-period: 30s
   threads:
     virtual:
       enabled: true
@@ -52,6 +63,10 @@ spring:
       # earliest, not latest. A worker that starts after the API has already
       # accepted payouts must pick them up, not skip to whatever arrives next.
       auto-offset-reset: earliest
+      # A poll has to be worked through before max.poll.interval.ms, five minutes,
+      # or the broker takes the partitions away. The default of 500 records at the
+      # settlement timeout would need forty.
+      max-poll-records: ${PAYOUT_WORKER_MAX_POLL_RECORDS:50}
       # The offset is committed by the listener, not by a background timer. See
       # ack-mode below.
       enable-auto-commit: false
@@ -78,6 +93,11 @@ spring:
       # record", which is the only interpretation that stays true now that the
       # listener settles payouts rather than logging them.
       ack-mode: manual_immediate
+      # On shutdown, stop after the record in hand and not after everything the
+      # last poll fetched. The rest were never acknowledged, so they go to another
+      # worker. Without this, a full poll of slow settlements outlives any
+      # reasonable grace period and the process is killed in the middle of one.
+      immediate-stop: true
       # Reads the traceparent header, so settling a payout continues the trace
       # that started with the HTTP request.
       observation-enabled: true
@@ -99,6 +119,12 @@ payout:
     # it. Comfortably longer than a settlement call: too short and two workers
     # settle the same payout, too long and a crashed worker's payouts wait.
     stale-lock: ${PAYOUT_WORKER_STALE_LOCK:5m}
+    # How long the provider gets to answer. After that the outcome is unknown and
+    # the attempt counts as transient. stale-lock must be longer than this times
+    # poll-batch-size, and the worker refuses to start when it is not.
+    settlement-timeout: ${PAYOUT_WORKER_SETTLEMENT_TIMEOUT:5s}
+    # The wait after each failed attempt. The last one repeats.
+    backoff: ${PAYOUT_WORKER_BACKOFF:1m,5m,30m}
     # The claim scan: how often the worker looks at the table itself, how many
     # rows it takes at a time, and whether it looks at all. This is what finds
     # due retries, stale locks, and payouts whose payout.requested event was
@@ -126,8 +152,10 @@ management:
     web:
       exposure:
         # Narrow on purpose. Metrics and traces are pushed over OTLP, so there is
-        # no scrape endpoint to expose.
-        include: health,info
+        # no scrape endpoint to expose. deadletters lists failed payouts and puts
+        # them back in the queue, so this port belongs behind whatever keeps
+        # operators in and everybody else out.
+        include: health,info,deadletters
   endpoint:
     health:
       probes:

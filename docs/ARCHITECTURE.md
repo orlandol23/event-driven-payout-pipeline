@@ -101,6 +101,8 @@ suite: nobody trusts it and everybody reruns it.
 - **Failure is bounded.** Transient failures get `payout.worker.max-attempts`
   attempts; permanent ones get one. Everything that will never settle ends on
   `payout.requested.dlt` with `X-Failure-Kind` saying which of the two it was.
+- **A dead letter can be put back.** An exhausted payout is replayed under the same id,
+  so a provider that had paid it says so instead of paying again.
 - **A dead letter is never lost.** It is committed with the failure it announces
   and published when the broker can take it. It may be published twice, so a
   consumer deduplicates on the key.
@@ -136,10 +138,16 @@ demonstrates the guarantee instead of quietly contradicting it.
 **Where it is still thin.** The simulated gateway remembers settled ids in
 process memory, so a restart forgets them. A real provider remembers across
 restarts; until there is one, that difference is a property of the stand-in and
-is named here rather than left to be discovered. There is also no timeout on the
-settlement call itself: a provider that hangs forever holds a worker thread and
-its lock is renewed only once, before the call, so the row does eventually
-become reclaimable. Bounding that call is on the [roadmap](ROADMAP.md).
+is named here rather than left to be discovered.
+
+**An answer that never comes is the same unknown.** The provider has
+`payout.worker.settlement-timeout` to respond. After that the worker does not know
+whether the money moved, so it does what it does after a crash: ask again later,
+under the same id. The deadline is also what makes the lock arithmetic checkable, and
+the worker refuses to start if a slow batch could outlive its locks.
+
+[What happens when it breaks](FAILURES.md) lists every failure with the test that
+proves the outcome.
 
 ## Data model
 
@@ -158,6 +166,7 @@ CREATE TABLE payouts (
     locked_at               timestamptz,           -- V2: who holds the row. NULL = nobody
     lock_token              uuid,                  -- V3: which claim holds it, fencing every write
     trace_parent            varchar(55),           -- V4: the trace of the request that created it
+    failure_kind            varchar(16),           -- V6: permanent | exhausted, only when FAILED
     created_at              timestamptz    NOT NULL,
     updated_at              timestamptz    NOT NULL,
 
@@ -227,7 +236,8 @@ payout-platform/
         ├── correlation/     correlation id read off the record header
         ├── payout/          the listener, the claim statements, the processor,
         │                    the backoff ladder, the claim scan, the dead letter
-        └── settlement/      the gateway, the simulated provider, the taxonomy
+        ├── recovery/        the dead letter list and the replay
+        └── settlement/      the gateway, its deadline, the simulated provider, the taxonomy
 ```
 
 ### Why one repository and not two

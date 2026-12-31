@@ -3,8 +3,10 @@ package io.github.orlandol23.payout.worker;
 import io.github.orlandol23.payout.contracts.PayoutTopics;
 import io.github.orlandol23.payout.worker.observability.QueueMetrics;
 import io.github.orlandol23.payout.worker.payout.ClaimedPayout;
+import io.github.orlandol23.payout.worker.payout.DeadLetterReason;
 import io.github.orlandol23.payout.worker.payout.PayoutClaimRepository;
 import io.github.orlandol23.payout.worker.payout.PayoutProcessor;
+import io.github.orlandol23.payout.worker.recovery.DeadLetterReplay;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
@@ -116,6 +118,9 @@ class PayoutWorkerIT {
     private PayoutProcessor processor;
 
     @Autowired
+    private DeadLetterReplay replay;
+
+    @Autowired
     private JdbcTemplate jdbcTemplate;
 
     @Autowired
@@ -124,7 +129,7 @@ class PayoutWorkerIT {
     /** No transaction to roll back: these statements are the thing under test. */
     @BeforeEach
     void clearPayouts() {
-        jdbcTemplate.execute("TRUNCATE TABLE payouts, outbox");
+        jdbcTemplate.execute("TRUNCATE TABLE payouts, outbox, payout_replays");
     }
 
     // ------------------------------------------------------------------
@@ -173,6 +178,96 @@ class PayoutWorkerIT {
         // Still held by the lock of the attempt that broke. It goes stale and the
         // scan takes the payout again, which is the ordinary recovery path.
         assertThat(statusOf(payoutId)).isEqualTo("PROCESSING");
+    }
+
+    // ------------------------------------------------------------------
+    // Putting a failure back in the queue
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("replaying an exhausted payout requeues it under the same id, with a fresh budget and an audit row")
+    void replayRequeuesAnExhaustedPayout() {
+        UUID payoutId = failedPayout(DeadLetterReason.EXHAUSTED);
+        assertThat(replay.list()).singleElement().satisfies(deadLetter -> {
+            assertThat(deadLetter.payoutId()).isEqualTo(payoutId);
+            assertThat(deadLetter.failureKind()).isEqualTo("exhausted");
+            assertThat(deadLetter.replays()).isZero();
+        });
+
+        assertThat(replay.replay(payoutId, "ana", "provider is back")).isEqualTo(DeadLetterReplay.Result.QUEUED);
+
+        assertThat(statusOf(payoutId)).isEqualTo("PENDING");
+        assertThat(attemptsOf(payoutId)).isZero();
+        assertThat(jdbcTemplate.queryForMap("SELECT requested_by, reason, previous_attempts, previous_error FROM payout_replays"))
+                .containsEntry("requested_by", "ana")
+                .containsEntry("reason", "provider is back")
+                .containsEntry("previous_attempts", 1)
+                .containsEntry("previous_error", "it failed");
+        assertThat(jdbcTemplate.queryForMap("SELECT topic, record_key FROM outbox"))
+                .containsEntry("topic", PayoutTopics.PAYOUT_REQUESTED)
+                .containsEntry("record_key", payoutId.toString());
+        assertThat(repository.claim(payoutId, NOW)).isPresent();
+    }
+
+    @Test
+    @DisplayName("a payout the provider rejected is not replayable, and neither is one that has not failed")
+    void replayRefusesWhatItCannotHelp() {
+        UUID rejected = failedPayout(DeadLetterReason.PERMANENT);
+        UUID waiting = pendingPayout(new BigDecimal("1.0000"), "BRL", NOW);
+
+        assertThat(replay.replay(rejected, "ana", "try again")).isEqualTo(DeadLetterReplay.Result.NOT_RETRYABLE);
+        assertThat(replay.replay(waiting, "ana", "try again")).isEqualTo(DeadLetterReplay.Result.NOT_FAILED);
+        assertThat(replay.replay(UUID.randomUUID(), "ana", "try again")).isEqualTo(DeadLetterReplay.Result.NOT_FOUND);
+
+        assertThat(statusOf(rejected)).isEqualTo("FAILED");
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM outbox", Integer.class)).isZero();
+    }
+
+    @Test
+    @DisplayName("two operators replaying one payout at the same instant queue it once")
+    void concurrentReplaysQueueOnce() throws Exception {
+        UUID payoutId = failedPayout(DeadLetterReason.EXHAUSTED);
+        CountDownLatch together = new CountDownLatch(1);
+
+        List<DeadLetterReplay.Result> results = new ArrayList<>();
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            List<Future<DeadLetterReplay.Result>> replays = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                replays.add(executor.submit(() -> {
+                    together.await();
+                    return replay.replay(payoutId, "ana", "provider is back");
+                }));
+            }
+            together.countDown();
+            for (Future<DeadLetterReplay.Result> result : replays) {
+                results.add(result.get(30, TimeUnit.SECONDS));
+            }
+        }
+
+        assertThat(results).containsExactlyInAnyOrder(
+                DeadLetterReplay.Result.QUEUED, DeadLetterReplay.Result.NOT_FAILED);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM payout_replays", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("a released payout is exactly as claimable as it was, with its attempt refunded")
+    void releasingRefundsTheAttempt() {
+        UUID payoutId = pendingPayout(new BigDecimal("1.0000"), "BRL", NOW.minusSeconds(60));
+        ClaimedPayout claimed = repository.claim(payoutId, NOW).orElseThrow();
+
+        assertThat(repository.release(payoutId, UUID.randomUUID(), NOW)).as("only the holder may").isFalse();
+        assertThat(repository.release(payoutId, claimed.lockToken(), NOW)).isTrue();
+
+        assertThat(statusOf(payoutId)).isEqualTo("PENDING");
+        assertThat(attemptsOf(payoutId)).isZero();
+        assertThat(repository.claim(payoutId, NOW)).isPresent();
+    }
+
+    private UUID failedPayout(DeadLetterReason reason) {
+        UUID payoutId = pendingPayout(new BigDecimal("1.0000"), "BRL", NOW.minusSeconds(60));
+        ClaimedPayout claimed = repository.claim(payoutId, NOW).orElseThrow();
+        assertThat(repository.fail(payoutId, claimed.lockToken(), reason, "it failed", NOW)).isTrue();
+        return payoutId;
     }
 
     // ------------------------------------------------------------------
@@ -358,7 +453,7 @@ class PayoutWorkerIT {
         UUID payoutId = pendingPayout(new BigDecimal("10.0000"), "USD", NOW.minusSeconds(60));
         UUID token = claimToken(payoutId, NOW);
 
-        repository.fail(payoutId, token, "e".repeat(PayoutClaimRepository.LAST_ERROR_MAX_LENGTH + 500), NOW);
+        repository.fail(payoutId, token, DeadLetterReason.EXHAUSTED, "e".repeat(PayoutClaimRepository.LAST_ERROR_MAX_LENGTH + 500), NOW);
 
         assertThat(lastErrorOf(payoutId)).hasSize(PayoutClaimRepository.LAST_ERROR_MAX_LENGTH);
         assertThat(statusOf(payoutId)).isEqualTo("FAILED");
@@ -369,7 +464,7 @@ class PayoutWorkerIT {
     void failIsTerminal() {
         UUID payoutId = pendingPayout(new BigDecimal("10.0000"), "USD", NOW.minusSeconds(60));
         UUID token = claimToken(payoutId, NOW);
-        repository.fail(payoutId, token, "SettlementRejectedException: account closed", NOW);
+        repository.fail(payoutId, token, DeadLetterReason.PERMANENT, "SettlementRejectedException: account closed", NOW);
 
         assertThat(statusOf(payoutId)).isEqualTo("FAILED");
         assertThat(instantColumn(payoutId, "locked_at")).isNull();
@@ -398,7 +493,7 @@ class PayoutWorkerIT {
         assertThat(repository.confirm(payoutId, tokenA, late))
                 .as("A cannot confirm a payout it no longer holds")
                 .isFalse();
-        assertThat(repository.fail(payoutId, tokenA, "gave up", late))
+        assertThat(repository.fail(payoutId, tokenA, DeadLetterReason.EXHAUSTED, "gave up", late))
                 .as("A cannot fail a payout it no longer holds")
                 .isFalse();
         assertThat(repository.renewLock(payoutId, tokenA, late))

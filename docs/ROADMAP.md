@@ -36,8 +36,8 @@ A reviewer who opens a payout pipeline looks for, in order:
    is configuration that describes an impossible lock window.
 2. **Can I see what it is doing.** Metrics, one trace per payout and a dashboard;
    see [Observability](OBSERVABILITY.md).
-3. **What happens to the failures.** Today: they land on a dead-letter topic
-   and sit there.
+3. **What happens to the failures.** An exhausted payout can be replayed; see
+   [Operations](OPERATIONS.md#putting-a-failed-payout-back).
 4. **Can it be run by someone who is not the author.** Images for both services
    and one command that starts everything; no deployment design yet.
 5. **Who is allowed to call it.** Today: anyone; authentication is out of scope
@@ -72,13 +72,17 @@ the dashboard within one scrape interval, without reading logs.
 
 ## Phase 5: operations
 
-- [ ] Boot-time validation that `stale-lock > poll-batch-size × settlement
+- [x] Boot-time validation that `stale-lock > poll-batch-size × settlement
   timeout`, failing the start with a message that names the three values. Closes
   the open half of AUDIT H3.
-- [ ] A replay tool for `payout.requested.dlt`: read a dead letter, show its
-  diagnosis headers, and re-enqueue a corrected payout on `payout.requested`
-  under a new idempotency key with a link to the original. Today the topic is
-  somewhere to look, not somewhere work gets done.
+- [x] A deadline on the provider call, which the validation above depends on.
+- [x] A replay for payouts that ran out of attempts, with an audit row. The first
+  version of this item said "under a new idempotency key". That was wrong: an
+  unavailable provider may have paid, and a new payout would be a second payment. The
+  replay keeps the id, and reads the row rather than the topic.
+- [x] A shutdown that finishes the payout in hand and releases the rest.
+- [x] A test for a crash at every step, and [one page](FAILURES.md) that maps each
+  failure to its test.
 - [ ] Idempotency key retention: a documented policy (how long a key is kept,
   what a replay after expiry does) and the job that enforces it. The README
   names this as an open question; it needs an answer before real volume.
@@ -89,6 +93,9 @@ the dashboard within one scrape interval, without reading logs.
   auto-create), a managed PostgreSQL with the migration order for V2-style
   changes (`NOT VALID`, `CONCURRENTLY`), and how the API and the worker scale
   independently.
+
+- [x] An event version, a compatibility rule and a test that enforces it; see
+  [Events](EVENTS.md).
 
 **DoD:** a new operator can deploy from the document, and a dead letter can be
 replayed without touching the database by hand.
@@ -132,27 +139,16 @@ stated precisely and proven by tests that fail without the fix.
 
 ## Second review, 2026-09-07: beyond the audit
 
-1. **The event has no schema version.** `PayoutRequested` carries no
-   `schemaVersion`, and two services that deploy independently need one. The
-   "independently deployable" claim in the README rests today on nothing but
-   discipline. Phase 6 item: a version field (or a versioned topic name), and a
-   written compatibility rule: consumers ignore unknown fields; producers never
-   remove or retype a field without bumping the version; the contracts module
-   carries a test that fails when a field is removed.
-2. **Pin the poison-record behaviour.** `ErrorHandlingDeserializer` is
-   configured, so a malformed record does not stall the partition. There is no
-   test that says so. Add one: a record that is not JSON reaches the dead-letter
-   topic with the diagnosis header, and the next record on the partition is
-   consumed.
-3. **Partitioning, stated.** Keyed by payout id gives per-payout ordering,
-   which is all this pipeline needs. Say so in the README, with the partition
-   count the compose file assumes and the note that a repartition changes
-   nothing here because nothing depends on cross-payout order.
-4. **Graceful shutdown.** A SIGTERM during `settle()` is a crash by another
-   name. Confirm that the worker's shutdown waits for the in-flight payout
-   (Spring's `spring.lifecycle.timeout-per-shutdown-phase`) and that the
-   Kafka listener stops polling first, and pin it with a test or a documented
-   manual check.
+All four are done; what each asked for is where the link points.
+
+1. **A schema version on the event,** with a written rule and a test that fails when a
+   field is removed: [Changing the event](EVENTS.md#changing-the-event).
+2. **The poison record, pinned.** `PayoutRequestedListenerTest.aPoisonRecordDoesNotStopTheContainer`.
+   It is logged and skipped rather than dead lettered, because it names no payout: the
+   row it was meant to announce is still in the table, and the scan finds it.
+3. **Partitioning, stated:** [Partitions and order](EVENTS.md#partitions-and-order).
+4. **Graceful shutdown,** which turned out to need three settings and some code:
+   [A process is stopped politely](FAILURES.md#a-process-is-stopped-politely).
 
 ### Repository hygiene (shared by all six repositories)
 

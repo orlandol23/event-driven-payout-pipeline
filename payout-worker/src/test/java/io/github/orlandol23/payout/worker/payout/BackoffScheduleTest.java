@@ -1,5 +1,6 @@
 package io.github.orlandol23.payout.worker.payout;
 
+import io.github.orlandol23.payout.worker.config.WorkerProperties;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -7,6 +8,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -24,7 +26,10 @@ class BackoffScheduleTest {
     private static final Instant NOW = Instant.parse("2026-07-27T10:15:30Z");
     private static final Clock FIXED_CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
 
-    private final BackoffSchedule schedule = new BackoffSchedule();
+    private final BackoffSchedule schedule = new BackoffSchedule(new WorkerProperties(
+            5, Duration.ofMinutes(5), Duration.ofSeconds(5),
+            List.of(Duration.ofMinutes(1), Duration.ofMinutes(5), Duration.ofMinutes(30)),
+            Duration.ofSeconds(15), false, 50));
 
     @Test
     @DisplayName("the ladder is one minute, then five, then thirty")
