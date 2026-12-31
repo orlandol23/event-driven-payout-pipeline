@@ -27,8 +27,8 @@ import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.kafka.support.serializer.JsonDeserializer;
-import org.springframework.kafka.support.serializer.JsonSerializer;
+import org.springframework.kafka.support.serializer.JacksonJsonDeserializer;
+import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.context.EmbeddedKafka;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
@@ -121,7 +121,7 @@ class PayoutRequestedListenerTest {
 
     @BeforeEach
     void createProducersAndWaitForTheListener() {
-        eventProducers = producerFactory(new JsonSerializer<>());
+        eventProducers = producerFactory(new JacksonJsonSerializer<>());
         rawProducers = producerFactory(new StringSerializer());
         events = new KafkaTemplate<>(eventProducers);
         rawBytes = new KafkaTemplate<>(rawProducers);
@@ -282,7 +282,7 @@ class PayoutRequestedListenerTest {
         props.put(ConsumerConfig.GROUP_ID_CONFIG, "dlt-observer-" + UUID.randomUUID());
         props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
 
-        JsonDeserializer<PayoutRequested> valueDeserializer = new JsonDeserializer<>(PayoutRequested.class);
+        JacksonJsonDeserializer<PayoutRequested> valueDeserializer = new JacksonJsonDeserializer<>(PayoutRequested.class);
         valueDeserializer.addTrustedPackages(PayoutRequested.class.getPackageName());
 
         Consumer<String, PayoutRequested> consumer =
@@ -298,7 +298,7 @@ class PayoutRequestedListenerTest {
         // Same as the API's producer: the consumer is told the type by its own
         // configuration, so no __TypeId__ header goes on the wire. Sending one
         // here would test a contract we do not ship.
-        props.put(JsonSerializer.ADD_TYPE_INFO_HEADERS, false);
+        props.put(JacksonJsonSerializer.ADD_TYPE_INFO_HEADERS, false);
         return new DefaultKafkaProducerFactory<>(props, new StringSerializer(), valueSerializer);
     }
 

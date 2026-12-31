@@ -43,7 +43,7 @@ spring:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
-      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
       # Every in-sync replica must have the record before the broker
       # acknowledges it. acks=1 loses records when the leader dies before the
       # followers catch up, which for a payout means a request the caller was

@@ -46,10 +46,10 @@ services:
 
   kafka:
     # KRaft mode: one process is both broker and controller, and there is no
-    # ZooKeeper. Pinned to 3.9.2 because that is the kafka-clients version the
-    # Spring Boot 3.5 BOM brings in, so local development talks to the same
+    # ZooKeeper. Pinned to 4.4.0 because that is the kafka-clients version the
+    # Spring Boot 4.2 BOM brings in, so local development talks to the same
     # broker version the tests were compiled against.
-    image: apache/kafka:3.9.2
+    image: apache/kafka:4.4.0
     container_name: payout-kafka
     restart: unless-stopped
     environment:

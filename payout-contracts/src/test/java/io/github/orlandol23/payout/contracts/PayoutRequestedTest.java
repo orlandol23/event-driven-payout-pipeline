@@ -1,10 +1,8 @@
 package io.github.orlandol23.payout.contracts;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -23,14 +21,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * ISO-8601 strings. Money that arrives at the worker as {@code 125.49999999} is
  * the kind of bug that is found in production.
  *
- * <p>The mapper here is configured the way the serializers on both sides are, so
- * this asserts the contract, not Jackson's defaults.
+ * <p>An unconfigured mapper, on purpose. Jackson 3 writes instants as ISO-8601
+ * strings by default, which Jackson 2 had to be told to do, so this also pins that
+ * neither side depends on a setting somebody could forget.
  */
 class PayoutRequestedTest {
 
-    private final ObjectMapper mapper = new ObjectMapper()
-            .registerModule(new JavaTimeModule())
-            .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+    private final JsonMapper mapper = JsonMapper.builder().build();
 
     @Test
     @DisplayName("binds through the canonical constructor with no annotations")

@@ -43,6 +43,12 @@ A reviewer who opens a payout pipeline looks for, in order:
 5. **Who is allowed to call it.** Today: anyone; authentication is out of scope
    and said so.
 
+## Platform
+
+- [x] Spring Boot 4.2, Jackson 3, Kafka clients and broker 4.4, Testcontainers 2.
+  The 3.5 line this was built on left open source support on 30 June 2026; 4.2 is
+  supported until 31 December 2027 ([release dates](https://endoflife.date/spring-boot)).
+
 ## Phase 4: observability (originally day 4)
 
 - [ ] Actuator with health groups: liveness, readiness (database reachable,
