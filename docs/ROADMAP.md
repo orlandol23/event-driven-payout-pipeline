@@ -5,9 +5,13 @@ demonstrates rather than a demonstration of it, and in what order. Written
 2026-09-07 from the README's "Known limitations", the audit in
 [`AUDIT-2026-09.md`](AUDIT-2026-09.md), and the owner's decisions.
 
-Nothing here is described as done until the PR that did it is linked. The
-five-day roadmap in the README stays as the record of how the project was
-built; this file is what comes after it.
+Nothing here is described as done until the PR that did it is linked.
+
+The project was first built against a five-day plan. Days 1 to 3 are done: the
+API, the schema and idempotency (PR #2), Kafka in both directions, and the claim,
+retries and dead letter path (PR #4). Days 4 and 5 became the phases below, with
+one change: the language model endpoint planned for day 4 was dropped, because it
+would have shown nothing about a payout queue.
 
 ## Where it stands (2026-09-07)
 
@@ -34,12 +38,12 @@ A reviewer who opens a payout pipeline looks for, in order:
    metrics, no traces, no dashboard.
 3. **What happens to the failures.** Today: they land on a dead-letter topic
    and sit there.
-4. **Can it be deployed by someone who is not the author.** Today: a
-   docker-compose for a laptop; no deployment design.
+4. **Can it be run by someone who is not the author.** Images for both services
+   and one command that starts everything; no deployment design yet.
 5. **Who is allowed to call it.** Today: anyone; authentication is out of scope
    and said so.
 
-## Phase 4: observability (the README's Day 4)
+## Phase 4: observability (originally day 4)
 
 - [ ] Actuator with health groups: liveness, readiness (database reachable,
   broker reachable), and a worker-specific indicator that reports the age of
@@ -72,7 +76,7 @@ the dashboard within one scrape interval, without reading logs.
   what a replay after expiry does) and the job that enforces it. The README
   names this as an open question; it needs an answer before real volume.
 - [ ] Rate limit and body-size limit on `POST /payouts`.
-- [ ] Deployment design (the README's Day 5): one document describing a
+- [ ] Deployment design (originally day 5): one document describing a
   three-broker Kafka with `min.insync.replicas=2` so `acks=all` means what it
   reads like, provisioned topics with partition counts and retention (no
   auto-create), a managed PostgreSQL with the migration order for V2-style

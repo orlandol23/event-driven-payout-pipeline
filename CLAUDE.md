@@ -44,7 +44,9 @@ and versioned separately.
 ## Commands
 
 ```bash
-docker compose up -d                   # PostgreSQL 5432, Kafka 9092, kafka-ui 8090
+docker compose up -d --build --wait                       # the whole stack
+./scripts/demo.sh                                         # asserts the README walk-through
+docker compose up -d --wait postgres kafka kafka-ui       # infrastructure only
 ./mvnw -B test                         # 121 tests, no Docker needed
 ./mvnw -B verify                       # the above plus 36 Testcontainers ITs
 ./mvnw -pl payout-api spring-boot:run  # migrates the schema, then serves HTTP
@@ -59,7 +61,9 @@ failsafe output reports them per module (`Skipped: 19` for the API,
 daemon is missing, not that the tests passed. CI runs on `ubuntu-latest`, which
 ships the daemon, so they run for real there.
 
-Keep the test counts in `README.md` in sync when tests are added.
+Keep the test counts in `README.md` and `docs/TESTING.md` in sync when tests are
+added. The README stays under 150 lines: detail belongs in the document under
+`docs/` that owns the subject, and the README links to it.
 
 ## Notes
 
