@@ -2,6 +2,10 @@ package io.github.orlandol23.payout.worker.payout;
 
 import io.github.orlandol23.payout.worker.config.WorkerProperties;
 import io.github.orlandol23.payout.worker.correlation.CorrelationId;
+import io.github.orlandol23.payout.worker.observability.PayoutMetrics;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.observation.transport.ReceiverContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -49,18 +53,26 @@ public class PayoutPoller {
 
     private static final Logger log = LoggerFactory.getLogger(PayoutPoller.class);
 
+    private static final String TRACE_PARENT = "traceparent";
+
     private final PayoutClaimRepository repository;
     private final PayoutProcessor processor;
     private final WorkerProperties properties;
+    private final PayoutMetrics metrics;
+    private final ObservationRegistry observations;
     private final Clock clock;
 
     public PayoutPoller(PayoutClaimRepository repository,
                         PayoutProcessor processor,
                         WorkerProperties properties,
+                        PayoutMetrics metrics,
+                        ObservationRegistry observations,
                         Clock clock) {
         this.repository = repository;
         this.processor = processor;
         this.properties = properties;
+        this.metrics = metrics;
+        this.observations = observations;
         this.clock = clock;
     }
 
@@ -94,6 +106,7 @@ public class PayoutPoller {
             return;
         }
 
+        metrics.claimed(PayoutMetrics.Source.SCAN, due.size());
         log.info("Claim scan picked up {} payout(s): due retries, stale locks, or events that were never published",
                 due.size());
 
@@ -104,7 +117,7 @@ public class PayoutPoller {
             // up with the HTTP request that created the payout.
             MDC.put(CorrelationId.MDC_KEY, CorrelationId.resolve(claimed.correlationId()));
             try {
-                processor.process(claimed);
+                processUnderItsOwnTrace(claimed);
             } catch (RuntimeException failure) {
                 // One payout that blows up must not abandon the rest of the
                 // batch still locked. This row keeps its lock until the stale
@@ -114,5 +127,23 @@ public class PayoutPoller {
                 MDC.remove(CorrelationId.MDC_KEY);
             }
         }
+    }
+
+    /**
+     * Continues the trace of the request that created the payout.
+     *
+     * <p>A Kafka record brings its trace in a header. Here the row plays the part
+     * of the record: a {@link ReceiverContext} is how an incoming message hands
+     * its trace over, and this one reads the {@code traceparent} from the column.
+     * A row without one, unsampled or older than the column, starts a new trace.
+     */
+    private void processUnderItsOwnTrace(ClaimedPayout claimed) {
+        ReceiverContext<ClaimedPayout> receivedFromTheTable = new ReceiverContext<>(
+                (payout, header) -> TRACE_PARENT.equalsIgnoreCase(header) ? payout.traceParent() : null);
+        receivedFromTheTable.setCarrier(claimed);
+
+        Observation.createNotStarted("payout.scan", () -> receivedFromTheTable, observations)
+                .contextualName("claim scan")
+                .observe(() -> processor.process(claimed));
     }
 }

@@ -46,9 +46,10 @@ and versioned separately.
 ```bash
 docker compose up -d --build --wait                       # the whole stack
 ./scripts/demo.sh                                         # asserts the README walk-through
+./scripts/check-telemetry.sh                              # asserts traces and dashboard; stops Kafka briefly
 docker compose up -d --wait postgres kafka kafka-ui       # infrastructure only
-./mvnw -B test                         # 121 tests, no Docker needed
-./mvnw -B verify                       # the above plus 36 Testcontainers ITs
+./mvnw -B test                         # 126 tests, no Docker needed
+./mvnw -B verify                       # the above plus 38 Testcontainers ITs
 ./mvnw -pl payout-api spring-boot:run  # migrates the schema, then serves HTTP
 ```
 
@@ -57,7 +58,7 @@ in-process KRaft broker from `spring-kafka-test`, not Testcontainers, so they
 need no Docker. `verify` adds the Testcontainers integration tests, which are
 PostgreSQL only; with no Docker daemon they are skipped by `@EnabledIf` and the
 failsafe output reports them per module (`Skipped: 19` for the API,
-`Skipped: 17` for the worker), never as one number. Seeing those means the
+`Skipped: 19` for the worker), never as one number. Seeing those means the
 daemon is missing, not that the tests passed. CI runs on `ubuntu-latest`, which
 ships the daemon, so they run for real there.
 
@@ -87,6 +88,11 @@ added. The README stays under 150 lines: detail belongs in the document under
 - The table is the source of truth; Kafka is a latency optimisation. The poller
   that sweeps due retries, stale locks and lost publishes is what makes that
   true. A change that assumes the event always arrives breaks the guarantee.
+- Meter names and tags live in `PayoutMetrics` and nowhere else, and the dashboard
+  in `observability/dashboards/` queries them by name. Rename both in one change;
+  `check-telemetry.sh` fails when a panel has no data.
+- `payouts.trace_parent` is how the claim scan continues a trace. A new way of
+  claiming rows has to carry it, or its payouts drop out of the trace.
 - `SettlementGateway`'s simulated implementation has deliberately documented
   failure modes: an amount ending in `.13` is transient, `.66` is permanent, and
   currency `XTS` is permanent. Reviewers use them to exercise every path with

@@ -7,7 +7,7 @@ Back to the [README](../README.md).
 ./mvnw verify    # the above, plus Testcontainers integration tests
 ```
 
-121 unit, slice and embedded-Kafka tests run without Docker; 36 integration
+126 unit, slice and embedded-Kafka tests run without Docker; 38 integration
 tests need it. `mvn verify` starts real PostgreSQL 16 containers, one for the
 API's tests and one for the worker's. Without Docker the integration tests are
 skipped rather than failed, so `mvn test` is always runnable.
@@ -47,5 +47,7 @@ A second job builds both images, starts the whole compose stack and runs
 `scripts/demo.sh` against it. The unit and integration tests replace either the
 broker or the database with something in the JVM; that job is the only place the
 API, a real Kafka, the worker and a real PostgreSQL meet, and it is also what
-keeps the README's commands true.
+keeps the README's commands true. `scripts/check-telemetry.sh` then checks the
+traces and the dashboard on the same stack; see
+[Observability](OBSERVABILITY.md#checked-not-claimed).
 

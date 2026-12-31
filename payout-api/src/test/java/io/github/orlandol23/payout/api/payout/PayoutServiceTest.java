@@ -1,5 +1,6 @@
 package io.github.orlandol23.payout.api.payout;
 
+import io.github.orlandol23.payout.api.observability.CurrentTrace;
 import io.github.orlandol23.payout.api.payout.events.PayoutEventPublisher;
 import io.github.orlandol23.payout.contracts.PayoutRequested;
 import org.junit.jupiter.api.DisplayName;
@@ -54,6 +55,9 @@ class PayoutServiceTest {
     @Mock
     private PayoutEventPublisher eventPublisher;
 
+    @Mock
+    private CurrentTrace currentTrace;
+
     @Captor
     private ArgumentCaptor<Payout> payoutCaptor;
 
@@ -64,7 +68,7 @@ class PayoutServiceTest {
 
     private PayoutService service() {
         if (service == null) {
-            service = new PayoutService(repository, eventPublisher, FIXED_CLOCK);
+            service = new PayoutService(repository, eventPublisher, currentTrace, FIXED_CLOCK);
         }
         return service;
     }
@@ -115,6 +119,19 @@ class PayoutServiceTest {
             verify(repository).saveAndFlush(payoutCaptor.capture());
             assertThat(payoutCaptor.getValue().getCreatedAt()).isEqualTo(NOW);
             assertThat(payoutCaptor.getValue().getUpdatedAt()).isEqualTo(NOW);
+        }
+
+        @Test
+        @DisplayName("the row remembers the trace of the request that created it")
+        void storesTheTraceOfTheRequest() {
+            String traceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+            when(currentTrace.traceParent()).thenReturn(traceParent);
+            when(repository.saveAndFlush(any(Payout.class))).thenAnswer(call -> call.getArgument(0));
+
+            service().create(command(new BigDecimal("5.0000"), "USD", null));
+
+            verify(repository).saveAndFlush(payoutCaptor.capture());
+            assertThat(payoutCaptor.getValue().getTraceParent()).isEqualTo(traceParent);
         }
 
         @Test

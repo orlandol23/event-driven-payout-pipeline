@@ -41,6 +41,9 @@ spring:
 
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    template:
+      # Puts a traceparent header on every record, next to the correlation id.
+      observation-enabled: true
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
@@ -102,19 +105,52 @@ management:
   endpoints:
     web:
       exposure:
-        # Deliberately narrow. Full observability, Prometheus included, lands on
-        # day 4 together with the metrics worth scraping.
+        # Narrow on purpose. Metrics and traces are pushed over OTLP, so there is
+        # no scrape endpoint to expose.
         include: health,info
   endpoint:
     health:
       show-details: when-authorized
       probes:
         enabled: true
+      group:
+        readiness:
+          # The database and nothing else. Neither service needs the broker to do
+          # its job: the API answers 201 without it and the worker scans the
+          # table. A readiness check on Kafka would turn a slowdown into an
+          # outage.
+          include: readinessState,db
+  tracing:
+    sampling:
+      # One request in ten by default. The compose stack sets 1.0, because a demo
+      # in which nine traces out of ten are missing demonstrates nothing.
+      probability: ${PAYOUT_TRACE_SAMPLING:0.1}
+    export:
+      enabled: ${PAYOUT_TELEMETRY_ENABLED:false}
+  opentelemetry:
+    otlp:
+      endpoint: ${PAYOUT_OTLP_ENDPOINT:http://localhost:4318}
+  otlp:
+    metrics:
+      export:
+        # Pushed, not scraped. Workers scale by adding replicas, and a push needs
+        # no service discovery to find the new ones.
+        enabled: ${PAYOUT_TELEMETRY_ENABLED:false}
+        step: ${PAYOUT_METRICS_STEP:30s}
+        base-time-unit: seconds
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
 
 logging:
   level:
     io.github.orlandol23.payout: ${PAYOUT_LOG_LEVEL:INFO}
-  # Correlation id on every line. Structured JSON logging replaces this pattern
-  # on day 4, when there is a log aggregator that benefits from it.
+  structured:
+    format:
+      # Blank means the readable pattern below. Set to logstash, ecs or gelf where
+      # something parses the logs: the MDC, correlationId, traceId and payoutId
+      # included, becomes fields instead of text.
+      console: ${PAYOUT_LOG_FORMAT:}
   pattern:
-    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%X{correlationId:-no-correlation-id}] %logger{36} - %msg%n"
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%X{correlationId:-no-correlation-id}] [%X{traceId:-no-trace}] %logger{36} - %msg%n"

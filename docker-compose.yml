@@ -1,4 +1,5 @@
-# The whole pipeline: PostgreSQL, Kafka, kafka-ui, the API and the worker.
+# The whole pipeline: PostgreSQL, Kafka, kafka-ui, the API, the worker, and
+# Grafana to watch them.
 #
 #   docker compose up -d --build --wait
 #   ./scripts/demo.sh
@@ -130,6 +131,32 @@ services:
     networks:
       - payout-net
 
+  observability:
+    # Grafana, Prometheus, Tempo and an OpenTelemetry collector in one container.
+    # Its authors publish it for development and demos, which is what this stack
+    # is: a real deployment points PAYOUT_OTLP_ENDPOINT at its own collector.
+    #
+    # Nothing depends on this service. Telemetry that can stop a payout is a
+    # second outage, so the API and the worker start and run without it.
+    image: grafana/otel-lgtm:0.44.0
+    restart: unless-stopped
+    environment:
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /otel-lgtm/grafana/conf/provisioning/dashboards/custom/payout-pipeline.json
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./observability/provisioning.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/payout-pipeline.yaml:ro
+      - ./observability/dashboards:/otel-lgtm/grafana/conf/provisioning/dashboards/custom:ro
+    healthcheck:
+      # Written by the image's own start script once every backend answers.
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    networks:
+      - payout-net
+
   payout-api:
     build:
       context: .
@@ -142,6 +169,11 @@ services:
       PAYOUT_DB_PASSWORD: ${POSTGRES_PASSWORD:-payout}
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       PAYOUT_LOG_LEVEL: ${PAYOUT_LOG_LEVEL:-INFO}
+      PAYOUT_LOG_FORMAT: ${PAYOUT_LOG_FORMAT:-}
+      PAYOUT_TELEMETRY_ENABLED: "true"
+      PAYOUT_OTLP_ENDPOINT: http://observability:4318
+      PAYOUT_TRACE_SAMPLING: "1.0"
+      PAYOUT_METRICS_STEP: 5s
     ports:
       - "127.0.0.1:${PAYOUT_API_PORT:-8080}:8080"
     depends_on:

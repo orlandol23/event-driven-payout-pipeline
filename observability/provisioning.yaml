@@ -1,0 +1,9 @@
+# Tells Grafana to load every dashboard in this directory at startup. The files in
+# git are the source; an edit made in the browser is lost on restart.
+apiVersion: 1
+
+providers:
+  - name: payout-pipeline
+    type: file
+    options:
+      path: /otel-lgtm/grafana/conf/provisioning/dashboards/custom

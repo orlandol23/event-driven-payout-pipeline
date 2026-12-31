@@ -34,8 +34,8 @@ A reviewer who opens a payout pipeline looks for, in order:
 
 1. **Can it lose money, and can it pay twice.** Fenced now; the remaining risk
    is configuration that describes an impossible lock window.
-2. **Can I see what it is doing.** Today: logs with a correlation id. No
-   metrics, no traces, no dashboard.
+2. **Can I see what it is doing.** Metrics, one trace per payout and a dashboard;
+   see [Observability](OBSERVABILITY.md).
 3. **What happens to the failures.** Today: they land on a dead-letter topic
    and sit there.
 4. **Can it be run by someone who is not the author.** Images for both services
@@ -51,20 +51,21 @@ A reviewer who opens a payout pipeline looks for, in order:
 
 ## Phase 4: observability (originally day 4)
 
-- [ ] Actuator with health groups: liveness, readiness (database reachable,
-  broker reachable), and a worker-specific indicator that reports the age of
-  the oldest `PENDING` row past its `next_attempt_at`.
-- [ ] Micrometer counters and timers: claims, settlements by outcome
-  (confirmed, transient, permanent), lost-lock events (the WARN/ERROR lines
-  from PR #6 become a metric), poller sweeps and what each found, dead letters
-  published and failed to publish.
-- [ ] Prometheus scrape endpoint; a Grafana dashboard JSON committed under
-  `docs/observability/`, so the picture is reproducible.
-- [ ] JSON structured logs with the correlation id and payout id as fields, not
-  interpolated text.
-- [ ] OpenTelemetry traces across intake, Kafka, worker and gateway, one trace
-  per payout. The correlation id is already carried in a record header; the
-  trace context should ride alongside it.
+- [x] Health groups. Readiness checks the database and deliberately not the
+  broker, because neither service needs it to do its job.
+- [x] The age of the oldest payout that is due, as a gauge rather than a health
+  indicator: restarting a worker does not fix a backlog, so a probe should not
+  act on it.
+- [x] Counters and timers: claims by source, outcomes, lost locks, settlements
+  that could not be recorded, provider latency, time from request to
+  confirmation, events and dead letters refused by the broker.
+- [x] A Grafana dashboard in `observability/dashboards/`, loaded by the compose
+  stack. Metrics are pushed over OTLP rather than scraped, so a new worker needs
+  no service discovery.
+- [x] JSON logs with the correlation id, trace id and payout id as fields, by
+  setting `PAYOUT_LOG_FORMAT`.
+- [x] One OpenTelemetry trace per payout across intake, Kafka, worker and
+  gateway, including payouts the claim scan finds with no Kafka record.
 
 **DoD:** a lost lock, a stuck payout and a broker outage are each visible on
 the dashboard within one scrape interval, without reading logs.

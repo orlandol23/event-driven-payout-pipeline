@@ -2,11 +2,14 @@ package io.github.orlandol23.payout.worker.payout;
 
 import io.github.orlandol23.payout.contracts.PayoutRequested;
 import io.github.orlandol23.payout.worker.config.WorkerProperties;
+import io.github.orlandol23.payout.worker.observability.PayoutMetrics;
 import io.github.orlandol23.payout.worker.settlement.ErrorClassifier;
 import io.github.orlandol23.payout.worker.settlement.SettlementGateway;
 import io.github.orlandol23.payout.worker.settlement.SettlementInstruction;
 import io.github.orlandol23.payout.worker.settlement.SettlementRejectedException;
 import io.github.orlandol23.payout.worker.settlement.SettlementUnavailableException;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.observation.ObservationRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -25,6 +28,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -79,6 +83,8 @@ class PayoutProcessorTest {
     @Captor
     private ArgumentCaptor<String> lastErrorCaptor;
 
+    private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+
     private PayoutProcessor processor;
 
     /**
@@ -108,6 +114,8 @@ class PayoutProcessorTest {
                     new BackoffSchedule(),
                     deadLetterPublisher,
                     new WorkerProperties(MAX_ATTEMPTS, Duration.ofMinutes(5), Duration.ofSeconds(15), false, 50),
+                    new PayoutMetrics(meters),
+                    ObservationRegistry.NOOP,
                     FIXED_CLOCK);
         }
         return processor;
@@ -298,6 +306,52 @@ class PayoutProcessorTest {
      * said out loud.
      */
     @Nested
+    @DisplayName("what it reports")
+    class Reporting {
+
+        @Test
+        @DisplayName("a confirmation counts once and records the time since the request, not since the claim")
+        void measuresFromTheRequest() {
+            processor().process(claimed(2));
+
+            assertThat(outcomes("confirmed")).isEqualTo(1);
+            assertThat(meters.get("payout.time.to.confirm").timer().totalTime(TimeUnit.SECONDS))
+                    .isEqualTo(Duration.between(REQUESTED_AT, NOW).toSeconds());
+        }
+
+        @Test
+        @DisplayName("a retry, a rejection and an exhausted budget are three different numbers")
+        void tellsFailuresApart() {
+            doThrow(new SettlementUnavailableException("provider is down"))
+                    .when(settlementGateway).settle(any());
+            processor().process(claimed(1));
+            processor().process(claimed(MAX_ATTEMPTS));
+            doThrow(new SettlementRejectedException("account closed"))
+                    .when(settlementGateway).settle(any());
+            processor().process(claimed(1));
+
+            assertThat(outcomes("retry_scheduled")).isEqualTo(1);
+            assertThat(outcomes("failed_exhausted")).isEqualTo(1);
+            assertThat(outcomes("failed_permanent")).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("money that moved without being recorded has a counter of its own")
+        void unrecordedSettlementsAreCounted() {
+            when(repository.confirm(PAYOUT_ID, LOCK_TOKEN, NOW)).thenReturn(false);
+
+            processor().process(claimed(1));
+
+            assertThat(outcomes("settled_unrecorded")).isEqualTo(1);
+            assertThat(outcomes("confirmed")).isZero();
+        }
+
+        private double outcomes(String outcome) {
+            return meters.get("payout.outcomes").tag("outcome", outcome).counter().count();
+        }
+    }
+
+    @Nested
     @DisplayName("a lock reclaimed mid-flight")
     class LockReclaimedMidFlight {
 
@@ -387,6 +441,6 @@ class PayoutProcessorTest {
 
     private static ClaimedPayout claimed(int attempts) {
         return new ClaimedPayout(PAYOUT_ID, LOCK_TOKEN, new BigDecimal("125.5000"), "BRL",
-                CORRELATION_ID, attempts, REQUESTED_AT);
+                CORRELATION_ID, attempts, REQUESTED_AT, null);
     }
 }

@@ -1,15 +1,21 @@
 package io.github.orlandol23.payout.worker.payout;
 
 import io.github.orlandol23.payout.worker.config.WorkerProperties;
+import io.github.orlandol23.payout.worker.observability.PayoutMetrics;
+import io.github.orlandol23.payout.worker.observability.PayoutMetrics.Outcome;
 import io.github.orlandol23.payout.worker.settlement.ErrorClassifier;
 import io.github.orlandol23.payout.worker.settlement.FailureKind;
 import io.github.orlandol23.payout.worker.settlement.SettlementGateway;
 import io.github.orlandol23.payout.worker.settlement.SettlementInstruction;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -41,12 +47,17 @@ public class PayoutProcessor {
 
     private static final Logger log = LoggerFactory.getLogger(PayoutProcessor.class);
 
+    /** MDC key, so structured logs can be searched by payout without parsing the message. */
+    static final String PAYOUT_ID_MDC_KEY = "payoutId";
+
     private final PayoutClaimRepository repository;
     private final SettlementGateway settlementGateway;
     private final ErrorClassifier errorClassifier;
     private final BackoffSchedule backoffSchedule;
     private final PayoutDeadLetterPublisher deadLetterPublisher;
     private final WorkerProperties properties;
+    private final PayoutMetrics metrics;
+    private final ObservationRegistry observations;
     private final Clock clock;
 
     public PayoutProcessor(PayoutClaimRepository repository,
@@ -55,6 +66,8 @@ public class PayoutProcessor {
                            BackoffSchedule backoffSchedule,
                            PayoutDeadLetterPublisher deadLetterPublisher,
                            WorkerProperties properties,
+                           PayoutMetrics metrics,
+                           ObservationRegistry observations,
                            Clock clock) {
         this.repository = repository;
         this.settlementGateway = settlementGateway;
@@ -62,6 +75,8 @@ public class PayoutProcessor {
         this.backoffSchedule = backoffSchedule;
         this.deadLetterPublisher = deadLetterPublisher;
         this.properties = properties;
+        this.metrics = metrics;
+        this.observations = observations;
         this.clock = clock;
     }
 
@@ -83,8 +98,10 @@ public class PayoutProcessor {
             // before it ever says something true.
             log.debug("Payout {} was not claimable: already settled, held by another worker, or not due yet",
                     payoutId);
+            metrics.nothingToClaim();
             return false;
         }
+        metrics.claimed(PayoutMetrics.Source.EVENT, 1);
         process(claimed.get());
         return true;
     }
@@ -96,6 +113,12 @@ public class PayoutProcessor {
      * here, rather than claiming twice.
      */
     public void process(ClaimedPayout claimed) {
+        try (var ignored = MDC.putCloseable(PAYOUT_ID_MDC_KEY, claimed.id().toString())) {
+            settleAndRecord(claimed);
+        }
+    }
+
+    private void settleAndRecord(ClaimedPayout claimed) {
         if (claimed.attempts() > properties.maxAttempts()) {
             // Only reachable by reclaiming a stale lock on a payout that had
             // already spent its budget: the worker holding it died after the
@@ -121,6 +144,7 @@ public class PayoutProcessor {
             log.warn("Payout {} was reclaimed by another worker before this one could settle it; "
                             + "abandoning it without calling the provider",
                     claimed.id());
+            metrics.finished(Outcome.LOCK_LOST);
             return;
         }
 
@@ -129,8 +153,7 @@ public class PayoutProcessor {
                 claimed.attempts(), properties.maxAttempts());
 
         try {
-            settlementGateway.settle(new SettlementInstruction(
-                    claimed.id(), claimed.amount(), claimed.currency(), claimed.correlationId()));
+            callProvider(claimed);
         } catch (RuntimeException failure) {
             handleFailure(claimed, failure);
             return;
@@ -147,9 +170,28 @@ public class PayoutProcessor {
                             + "will be re-sent under the same payout id, so it is the provider's "
                             + "idempotency that decides whether money moves twice. Needs a human.",
                     claimed.id());
+            metrics.finished(Outcome.SETTLED_UNRECORDED);
             return;
         }
+        metrics.confirmedAfter(Duration.between(claimed.requestedAt(), Instant.now(clock)));
         log.info("Confirmed payout {} on attempt {}", claimed.id(), claimed.attempts());
+    }
+
+    /**
+     * The provider call, timed and traced as one observation.
+     *
+     * <p>Around the call and nothing else, so its latency and its {@code error}
+     * tag describe the provider and not the database writes either side of it.
+     * The payout id goes on the span only: as a metric tag it would create one
+     * time series per payout.
+     */
+    private void callProvider(ClaimedPayout claimed) {
+        Observation.createNotStarted("payout.settlement", observations)
+                .contextualName("settle payout")
+                .highCardinalityKeyValue("payout.id", claimed.id().toString())
+                .highCardinalityKeyValue("payout.attempt", String.valueOf(claimed.attempts()))
+                .observe(() -> settlementGateway.settle(new SettlementInstruction(
+                        claimed.id(), claimed.amount(), claimed.currency(), claimed.correlationId())));
     }
 
     /**
@@ -185,6 +227,7 @@ public class PayoutProcessor {
             logLostLock(claimed, "schedule a retry");
             return;
         }
+        metrics.finished(Outcome.RETRY_SCHEDULED);
         log.warn("Payout {} failed transiently on attempt {} of {}, next attempt at {}: {}",
                 claimed.id(), claimed.attempts(), properties.maxAttempts(), nextAttemptAt, reason, failure);
     }
@@ -199,6 +242,7 @@ public class PayoutProcessor {
      * what makes the rejection visible instead of merely harmless.
      */
     private void logLostLock(ClaimedPayout claimed, String attemptedTransition) {
+        metrics.finished(Outcome.LOCK_LOST);
         log.warn("Payout {} could not {}: this worker's lock was reclaimed while it was settling. "
                         + "Another worker owns the payout now and its outcome is the one that counts.",
                 claimed.id(), attemptedTransition);
@@ -221,6 +265,9 @@ public class PayoutProcessor {
             logLostLock(claimed, "be failed");
             return;
         }
+        metrics.finished(reason == DeadLetterReason.PERMANENT
+                ? Outcome.FAILED_PERMANENT
+                : Outcome.FAILED_EXHAUSTED);
         deadLetterPublisher.publish(claimed.toEvent(), reason, lastError, claimed.attempts());
     }
 

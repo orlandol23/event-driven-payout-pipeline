@@ -42,6 +42,16 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
+        <!--
+          Traces and metrics over OTLP, and the W3C context propagation that joins
+          the two services into one trace. Exporting is off unless
+          PAYOUT_TELEMETRY_ENABLED says otherwise; trace ids are in the logs
+          either way.
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-opentelemetry</artifactId>
+        </dependency>
 
         <dependency>
             <groupId>org.springframework.boot</groupId>

@@ -28,8 +28,8 @@
 
         <!--
           spring-boot-starter-webmvc is here because the worker exposes an HTTP
-          health endpoint for container orchestrator probes and, later, for a
-          Prometheus scrape endpoint. It serves no business traffic.
+          health endpoint for container orchestrator probes. It serves no
+          business traffic, and metrics are pushed rather than scraped.
         -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -38,6 +38,16 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <!--
+          Traces and metrics over OTLP, and the W3C context propagation that joins
+          the two services into one trace. Exporting is off unless
+          PAYOUT_TELEMETRY_ENABLED says otherwise; trace ids are in the logs
+          either way.
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-opentelemetry</artifactId>
         </dependency>
 
         <dependency>

@@ -3,6 +3,7 @@ package io.github.orlandol23.payout.worker.payout;
 import io.github.orlandol23.payout.contracts.PayoutRequested;
 import io.github.orlandol23.payout.contracts.PayoutTopics;
 import io.github.orlandol23.payout.worker.correlation.CorrelationId;
+import io.github.orlandol23.payout.worker.observability.PayoutMetrics;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,9 +42,11 @@ public class PayoutDeadLetterPublisher {
     public static final String ATTEMPTS_HEADER = "X-Attempts";
 
     private final KafkaTemplate<String, PayoutRequested> kafkaTemplate;
+    private final PayoutMetrics metrics;
 
-    public PayoutDeadLetterPublisher(KafkaTemplate<String, PayoutRequested> kafkaTemplate) {
+    public PayoutDeadLetterPublisher(KafkaTemplate<String, PayoutRequested> kafkaTemplate, PayoutMetrics metrics) {
         this.kafkaTemplate = kafkaTemplate;
+        this.metrics = metrics;
     }
 
     /**
@@ -72,10 +75,12 @@ public class PayoutDeadLetterPublisher {
 
         kafkaTemplate.send(record).whenComplete((result, failure) -> {
             if (failure != null) {
+                metrics.deadLetterLost();
                 log.error("Payout {} is FAILED but its {} record was not published [correlationId={}]",
                         event.payoutId(), PayoutTopics.PAYOUT_REQUESTED_DLT, event.correlationId(), failure);
                 return;
             }
+            metrics.deadLetterPublished();
             log.warn("Dead lettered payout {} to {} after {} attempt(s): {}",
                     event.payoutId(), PayoutTopics.PAYOUT_REQUESTED_DLT, attempts, failureReason);
         });
