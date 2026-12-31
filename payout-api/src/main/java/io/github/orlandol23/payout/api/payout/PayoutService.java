@@ -22,6 +22,7 @@ public class PayoutService {
 
     private final PayoutRepository repository;
     private final PayoutEventPublisher eventPublisher;
+    private final PayoutLedger ledger;
     private final CurrentTrace currentTrace;
     private final TransactionOperations transactions;
     private final Clock clock;
@@ -32,11 +33,13 @@ public class PayoutService {
      */
     public PayoutService(PayoutRepository repository,
                          PayoutEventPublisher eventPublisher,
+                         PayoutLedger ledger,
                          CurrentTrace currentTrace,
                          TransactionOperations transactions,
                          Clock clock) {
         this.repository = repository;
         this.eventPublisher = eventPublisher;
+        this.ledger = ledger;
         this.currentTrace = currentTrace;
         this.transactions = transactions;
         this.clock = clock;
@@ -46,8 +49,8 @@ public class PayoutService {
      * Accepts a payout request and stores it as {@code PENDING}.
      *
      * <p><strong>Not annotated {@code @Transactional}, and that is deliberate.</strong>
-     * The transaction covers the two inserts, the payout and the event that
-     * announces it, and nothing else. The recovery path below reads the database
+     * The transaction covers three inserts, the payout, its line in the ledger and
+     * the event that announces it, and nothing else. The recovery path below reads the database
      * <em>after</em> catching a constraint violation, and inside the violated
      * transaction that read would fail, because Spring refuses to do further work
      * in one already marked rollback-only. Ending the transaction first is what
@@ -119,14 +122,16 @@ public class PayoutService {
     }
 
     /**
-     * The row and its event, in one transaction: both exist or neither does.
+     * The row, its line in the ledger and its event, in one transaction: all exist
+     * or none does.
      *
      * <p>{@code saveAndFlush}, not {@code save}, so the unique index is checked
-     * before the event is written and a lost race costs one statement instead of
-     * two.
+     * before anything else is written and a lost race costs one statement instead
+     * of three.
      */
     private Payout saveAndAnnounce(Payout payout) {
         Payout created = repository.saveAndFlush(payout);
+        ledger.accepted(created);
         eventPublisher.publish(new PayoutRequested(
                 created.getId(),
                 created.getAmount(),

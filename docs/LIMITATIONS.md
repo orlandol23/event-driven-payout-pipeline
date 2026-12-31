@@ -27,6 +27,7 @@ What works today, and is covered by tests:
 | Replay of an exhausted payout, under the same id and with an audit row; see [Operations](OPERATIONS.md#putting-a-failed-payout-back) | Implemented |
 | A shutdown that finishes the payout in hand and gives the rest back | Implemented |
 | A versioned event with a tested compatibility rule; see [Events](EVENTS.md) | Implemented |
+| Double-entry ledger, kept by database constraints, and a daily reconciliation with the provider; see [Ledger](LEDGER.md) | Implemented |
 | Claim scan: due retries, stale locks, and rows whose event has not arrived | Implemented |
 | Transactional outbox for the event and the dead letter; see [ADR 1](adr/0001-transactional-outbox.md) | Implemented |
 | Metrics, one trace per payout across both services, and a dashboard; see [Observability](OBSERVABILITY.md) | Implemented |
@@ -69,6 +70,9 @@ Named here rather than discovered in review:
   regret, so it waits for a need.
 - **The replay endpoint trusts whoever reaches it.** `requestedBy` is what the caller
   typed, not who they are. It is an audit trail for people who are already allowed in.
+- **The ledger has no opening balance and no accounts per client.** Nothing here deposits
+  money and there are no clients to tell apart, so it proves that money moves correctly
+  and not that a client has enough of it.
 - **The outbox relay polls.** Two services asking once a second is nothing for
   PostgreSQL and is still work done to find nothing. At a volume where that shows,
   change data capture replaces the relay and reads the same table.

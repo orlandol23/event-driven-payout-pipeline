@@ -194,6 +194,12 @@ Who asked, why, and what the payout looked like before are kept in
 This endpoint has no authentication, like everything else here. Its port must not
 be reachable by anyone who should not be moving payouts.
 
+## Reconciling
+
+Every night the ledger is compared with what the provider paid.
+[The ledger and the reconciliation](LEDGER.md#the-reconciliation) says what each finding
+means and what to do about it.
+
 ## Stopping and deploying
 
 `docker compose stop payout-worker` lets the worker finish the payout it is
@@ -237,6 +243,7 @@ overridable by environment variable. All of them are in `.env.example`.
 | `payout.worker.poll-enabled` | `PAYOUT_WORKER_POLL_ENABLED` | `true` | Whether the scan exists at all |
 | `spring.kafka.listener.concurrency` | `PAYOUT_WORKER_CONCURRENCY` | `3` | Payouts one worker settles at once from Kafka; more than there are partitions is idle threads |
 | `spring.kafka.consumer.max-poll-records` | `PAYOUT_WORKER_MAX_POLL_RECORDS` | `50` | Records one poll returns; times the settlement timeout, it must be shorter than five minutes |
+| `payout.worker.reconciliation-cron` | `PAYOUT_WORKER_RECONCILIATION_CRON` | `0 0 2 * * *` | When yesterday is reconciled, in UTC; `-` is never |
 | `payout.worker.settlement.*` | `PAYOUT_WORKER_SETTLEMENT_*` | see above | Latency and the simulated failure triggers |
 
 The worker reads the same `PAYOUT_DB_*` variables as the API. It has no Flyway

@@ -124,16 +124,28 @@ public class JdbcPayoutClaimRepository implements PayoutClaimRepository {
                AND status = 'PROCESSING'
             """;
 
+    /**
+     * The state change and its line in the ledger, in one statement.
+     *
+     * <p>The amount comes from the row the update returned, so the ledger cannot
+     * be told another one, and a rejected update posts nothing because it returned
+     * nothing. No caller can do half of this.
+     */
     private static final String CONFIRM = """
-            UPDATE payouts
-               SET status         = 'CONFIRMED',
-                   locked_at      = NULL,
-                   lock_token     = NULL,
-                   next_attempt_at = NULL,
-                   updated_at     = :now
-             WHERE id = :id
-               AND lock_token = :lockToken
-               AND status = 'PROCESSING'
+            WITH confirmed AS (
+                UPDATE payouts
+                   SET status          = 'CONFIRMED',
+                       locked_at       = NULL,
+                       lock_token      = NULL,
+                       next_attempt_at = NULL,
+                       updated_at      = :now
+                 WHERE id = :id
+                   AND lock_token = :lockToken
+                   AND status = 'PROCESSING'
+                RETURNING id, amount, currency
+            )
+            INSERT INTO ledger_transfers (payout_id, kind, debit_account, credit_account, amount, currency, posted_at)
+            SELECT id, 'confirmed', 'payouts:in_flight', 'provider:account', amount, currency, :now FROM confirmed
             """;
 
     /**
@@ -172,18 +184,24 @@ public class JdbcPayoutClaimRepository implements PayoutClaimRepository {
                AND status = 'PROCESSING'
             """;
 
+    /** As {@link #CONFIRM}: the client gets the money back in the statement that gives up. */
     private static final String FAIL = """
-            UPDATE payouts
-               SET status          = 'FAILED',
-                   failure_kind    = :failureKind,
-                   locked_at       = NULL,
-                   lock_token      = NULL,
-                   next_attempt_at = NULL,
-                   last_error      = :lastError,
-                   updated_at      = :now
-             WHERE id = :id
-               AND lock_token = :lockToken
-               AND status = 'PROCESSING'
+            WITH failed AS (
+                UPDATE payouts
+                   SET status          = 'FAILED',
+                       failure_kind    = :failureKind,
+                       locked_at       = NULL,
+                       lock_token      = NULL,
+                       next_attempt_at = NULL,
+                       last_error      = :lastError,
+                       updated_at      = :now
+                 WHERE id = :id
+                   AND lock_token = :lockToken
+                   AND status = 'PROCESSING'
+                RETURNING id, amount, currency
+            )
+            INSERT INTO ledger_transfers (payout_id, kind, debit_account, credit_account, amount, currency, posted_at)
+            SELECT id, 'failed', 'payouts:in_flight', 'client:funds', amount, currency, :now FROM failed
             """;
 
     /**

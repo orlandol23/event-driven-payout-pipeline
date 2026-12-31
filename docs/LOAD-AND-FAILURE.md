@@ -79,6 +79,10 @@ be confirmed took 26 seconds and the last one to run out of attempts took 46.
 | Dead lettered and not failed | 0 |
 | Records never published | 0 |
 
+The script has since gained two more lines, which compare the [ledger](LEDGER.md) with
+both sides. They were zero in
+[the run that added them](https://github.com/orlandol23/event-driven-payout-pipeline/actions/runs/53000316422).
+
 ## Reading it honestly
 
 - **The 87 are the point.** Those payouts were sent to the provider again after it had

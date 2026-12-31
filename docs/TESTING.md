@@ -7,7 +7,7 @@ Back to the [README](../README.md).
 ./mvnw verify    # the above, plus Testcontainers integration tests
 ```
 
-144 unit, slice and embedded-Kafka tests run without Docker; 63 integration
+149 unit, slice and embedded-Kafka tests run without Docker; 72 integration
 tests need it. `mvn verify` starts real PostgreSQL 16 containers, one each for the
 API, the worker and the outbox. Without Docker the integration tests are
 skipped rather than failed, so `mvn test` is always runnable.

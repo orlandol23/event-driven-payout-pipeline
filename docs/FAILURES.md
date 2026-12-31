@@ -27,7 +27,8 @@ is the price of not needing workers to know about each other.
 
 **The last row is the case to understand.** The payout says `FAILED` and the money
 moved. Asking the provider once more would settle it, but it would also be an
-attempt past the limit, so the pipeline stops and leaves it to a person. The replay
+attempt past the limit, so the pipeline stops there. The nightly
+[reconciliation](LEDGER.md#the-reconciliation) finds it, a person replays it, the replay
 keeps the payout id, the provider recognises it, and the row learns the truth.
 
 | It dies | What happens | Test |
@@ -89,6 +90,16 @@ A lock shorter than a slow batch makes workers steal from each other and spend
 attempts for nothing. It passes every test and fails on the first slow day, so the
 worker refuses to start and names the three values:
 `WorkerPropertiesTest.refusesALockShorterThanABatch`.
+
+## Something is wrong and nothing failed
+
+| What is wrong | What notices | Test |
+| --- | --- | --- |
+| the provider paid and the ledger does not know | the reconciliation | `ReconciliationTest.findsAPaymentNobodyBooked` |
+| the ledger says paid and the provider did not | the reconciliation | `ReconciliationTest.findsABookingNobodyPaid` |
+| the two have different amounts | the reconciliation | `ReconciliationTest.findsAnotherAmount` |
+| a bug books one payment twice | the database refuses it | `LedgerIT.thePaymentIsBookedOnce` |
+| somebody edits a movement | the database refuses it | `LedgerIT.theLedgerIsAppendOnly` |
 
 ## Tests that moved
 

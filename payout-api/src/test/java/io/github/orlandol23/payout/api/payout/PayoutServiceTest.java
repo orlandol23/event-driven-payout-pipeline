@@ -56,6 +56,9 @@ class PayoutServiceTest {
     private PayoutEventPublisher eventPublisher;
 
     @Mock
+    private PayoutLedger ledger;
+
+    @Mock
     private CurrentTrace currentTrace;
 
     @Captor
@@ -68,7 +71,7 @@ class PayoutServiceTest {
 
     private PayoutService service() {
         if (service == null) {
-            service = new PayoutService(repository, eventPublisher, currentTrace,
+            service = new PayoutService(repository, eventPublisher, ledger, currentTrace,
                     TransactionOperations.withoutTransaction(), FIXED_CLOCK);
         }
         return service;

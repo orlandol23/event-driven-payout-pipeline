@@ -140,6 +140,12 @@ SELECT 'Paid with another amount or currency', count(*) FROM paid JOIN run ON ru
 SELECT 'Failed without exactly one dead letter', count(*) FROM run LEFT JOIN letters ON run.id = payout_id
   WHERE status = 'FAILED' AND coalesce(n, 0) <> 1;
 SELECT 'Dead lettered and not failed', count(*) FROM letters JOIN run ON run.id = payout_id WHERE status <> 'FAILED';
+SELECT 'Confirmed without a movement in the ledger, or the other way round', count(*)
+  FROM (SELECT id FROM run WHERE status = 'CONFIRMED') c
+  FULL JOIN (SELECT payout_id FROM ledger_transfers WHERE kind = 'confirmed' AND payout_id IN (SELECT id FROM run)) l
+    ON c.id = l.payout_id WHERE c.id IS NULL OR l.payout_id IS NULL;
+SELECT 'Money still in flight with nothing open', coalesce(sum(CASE credit_account WHEN 'payouts:in_flight' THEN amount ELSE -amount END), 0)::float8
+  FROM ledger_transfers WHERE payout_id IN (SELECT id FROM run);
 SELECT 'Records never published', count(*) FROM outbox
   WHERE published_at IS NULL AND record_key::uuid IN (SELECT id FROM run);
 SQL
