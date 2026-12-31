@@ -47,6 +47,8 @@ final class WorkerProcess {
 
     private final PayoutProcessor processor;
     private final PayoutPoller poller;
+    private final DeadLetterReplay replay;
+    private final TransactionTemplate transactions;
 
     /** A healthy worker. */
     WorkerProcess(DataSource dataSource, SettlementGateway provider, Clock clock) {
@@ -66,6 +68,7 @@ final class WorkerProcess {
         Outbox outbox = aroundTheOutbox.apply(outbox(jdbcClient, clock));
         PayoutMetrics metrics = new PayoutMetrics(new SimpleMeterRegistry());
 
+        this.transactions = new TransactionTemplate(new JdbcTransactionManager(dataSource));
         this.processor = new PayoutProcessor(
                 repository,
                 provider,
@@ -75,12 +78,13 @@ final class WorkerProcess {
                 PROPERTIES,
                 metrics,
                 ObservationRegistry.NOOP,
-                new TransactionTemplate(new JdbcTransactionManager(dataSource)),
+                transactions,
                 clock);
         this.poller = new PayoutPoller(repository, processor, PROPERTIES, metrics, ObservationRegistry.NOOP, clock);
+        this.replay = new DeadLetterReplay(jdbcClient, outbox, jsonMapper, clock);
     }
 
-    static Outbox outbox(JdbcClient jdbcClient, Clock clock) {
+    private static Outbox outbox(JdbcClient jdbcClient, Clock clock) {
         return new JdbcOutbox(jdbcClient, JsonMapper.builder().build(),
                 new CurrentTrace(new StaticListableBeanFactory().getBeanProvider(Tracer.class)), clock, () -> { });
     }
@@ -88,6 +92,11 @@ final class WorkerProcess {
     /** What the Kafka listener does with a record. */
     boolean receives(UUID payoutId) {
         return processor.claimAndProcess(payoutId);
+    }
+
+    /** What an operator does. The transaction is the one {@code @Transactional} would open. */
+    DeadLetterReplay.Result replays(UUID payoutId) {
+        return transactions.execute(status -> replay.replay(payoutId, "ana", "provider is back"));
     }
 
     /** What the scheduler does every poll interval. */
