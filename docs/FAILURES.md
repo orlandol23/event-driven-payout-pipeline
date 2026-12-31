@@ -90,6 +90,17 @@ attempts for nothing. It passes every test and fails on the first slow day, so t
 worker refuses to start and names the three values:
 `WorkerPropertiesTest.refusesALockShorterThanABatch`.
 
+## Tests that moved
+
+These covered a broker failure when the services published to Kafka themselves. The
+outbox took that over, and the tests with it:
+
+| Was | Is |
+| --- | --- |
+| `PayoutServiceTest.aPublishFailureDoesNotFailCreate` | `PayoutApiIT.noPayoutWithoutItsEvent`, `OutboxRelayIT.aRefusedRecordStaysQueued` |
+| `PayoutDeadLetterPublisherTest.aBrokerFailureIsLoggedNotThrown` | `PayoutWorkerIT.noFailureWithoutItsDeadLetter`, `OutboxRelayIT.aRefusedRecordStaysQueued` |
+| `PayoutEventPublisherTest.doesNotShipTheJavaTypeOnTheWire` | `PayoutApiIT.doesNotShipTheJavaTypeOnTheWire` |
+
 ## What it does not survive
 
 - **A provider that does not deduplicate.** Then a crash after the money moved is a
