@@ -20,16 +20,16 @@ says, and what the provider paid.** The test fails on any difference.
 
 ## The report
 
-Commit `9699e68`, 2026-12-31, on a GitHub-hosted runner with 4 CPUs (AMD EPYC 9V45) and
+Commit `d50efc9`, 2026-12-31, on a GitHub-hosted runner with 4 CPUs (Intel Xeon 6975P-C) and
 15 GiB of memory. Everything ran on it: k6, the API, 3 workers, Kafka, PostgreSQL and
-Grafana. [The run](https://github.com/orlandol23/event-driven-payout-pipeline/actions/runs/53001888416).
+Grafana. [The run](https://github.com/orlandol23/event-driven-payout-pipeline/actions/runs/53004268904).
 
 ### Load
 
 | Run | Requests a second | Accepted | API answer, ms (median / p95 / p99) | Request to confirmed, ms (median / p95 / p99) | Confirmed a second |
 | --- | --- | --- | --- | --- | --- |
-| Steady, 60 s | 20 | 1200 | 5 / 9 / 12 | 217 / 478 / 628 | 19.9 |
-| Burst, 20 s | 150 | 3001 | 3 / 20 / 42 | 16296 / 30495 / 31934 | 56.0 |
+| Steady, 60 s | 20 | 1200 | 5 / 8 / 10 | 215 / 447 / 589 | 19.9 |
+| Burst, 20 s | 150 | 3000 | 2 / 7 / 13 | 16190 / 30080 / 31440 | 57.4 |
 
 **The provider sets the pace.** It takes 200 ms to answer, by configuration, so nine
 Kafka consumers can settle 45 payouts a second and the claim scans add some more. The
@@ -44,25 +44,25 @@ production: one machine ran everything, and the provider is a timer.
 | When | What | Payouts in hand |
 | --- | --- | --- |
 | 5 s | SIGKILL one worker, back after 3 seconds | 3 |
-| 20 s | SIGKILL every worker, back after 5 seconds | 22 |
-| 40 s | SIGKILL the broker, back after 10 seconds | 25 |
-| 58 s | SIGTERM one worker, as a deploy does | 13 |
-| 68 s | SIGKILL the API, back after 3 seconds | 12 |
-| 85 s | SIGKILL PostgreSQL, back after 5 seconds | 18 |
+| 20 s | SIGKILL every worker, back after 5 seconds | 19 |
+| 40 s | SIGKILL the broker, back after 10 seconds | 23 |
+| 58 s | SIGTERM one worker, as a deploy does | 20 |
+| 68 s | SIGKILL the API, back after 3 seconds | 16 |
+| 85 s | SIGKILL PostgreSQL, back after 5 seconds | 19 |
 
 The client re-sent 760 requests that got no good answer and gave up on none. It was too
-busy re-sending to start 88 others. The last payout finished 43 seconds after the load
-ended.
+busy re-sending to start 88 others. After the last payout was accepted, the last one to
+be confirmed took 26 seconds and the last one to run out of attempts took 46.
 
 | In the failure run | |
 | --- | --- |
-| Payouts | 1912 |
-| Confirmed | 1816 |
-| Failed, rejected by the provider on purpose | 61 |
-| Failed, out of attempts | 35 |
-| Calls to the provider | 2148 |
-| Payments | 1816 |
-| Calls for a payout already paid, whose answer was lost on purpose | 97 |
+| Payouts | 1913 |
+| Confirmed | 1813 |
+| Failed, rejected by the provider on purpose | 54 |
+| Failed, out of attempts | 46 |
+| Calls to the provider | 2184 |
+| Payments | 1813 |
+| Calls for a payout already paid, whose answer was lost on purpose | 87 |
 | Calls for a payout already paid, because something was killed | 0 |
 
 ### What went wrong, in all three runs
@@ -85,18 +85,19 @@ both sides. They were zero in
 
 ## Reading it honestly
 
-- **The 97 are the point.** Those payouts were sent to the provider again after it had
+- **The 87 are the point.** Those payouts were sent to the provider again after it had
   paid them. With a provider that does not deduplicate on the payout id, each would
   have been a second payment. The pipeline makes the repeat safe, not impossible.
 - **The kills almost never land there by themselves.** Between the provider paying and
-  the row saying so there are a few milliseconds. No kill hit them in this run, and one
-  did in an earlier run. That is why an amount ending in `.77` loses its answer on
+  the row saying so there are a few milliseconds. Across six runs, one kill hit
+  them. That is why an amount ending in `.77` loses its answer on
   purpose, and why `CrashRecoveryIT` dies at that exact line.
 - **Recovery is not instant.** Here a dead worker's payouts wait 15 seconds, the stale
   lock of this stack, and an always failing payout spends 17 on its retries. With the
   default settings the first of those is five minutes.
-- **It found something.** In the first two runs the last payout finished 59 and 65
-  seconds after the load, because the claim scan slept between batches with a backlog
-  in front of it. It no longer waits after a full batch, and this run took 43.
+- **It found something.** The claim scan slept between batches with a backlog in front
+  of it. Two runs before that was fixed settled the burst at 50 a second, and the four
+  since at 56 or 57. The tail after the failures did not get measurably shorter: it
+  is mostly payouts that fail on purpose, going through their retries.
 - **The database is one node.** It was killed and came back with its disk. Losing the
   disk is not survived, and [is not claimed to be](FAILURES.md#what-it-does-not-survive).
