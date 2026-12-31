@@ -1,8 +1,8 @@
 package io.github.orlandol23.payout.api.payout;
 
-import io.github.orlandol23.payout.api.observability.CurrentTrace;
 import io.github.orlandol23.payout.api.payout.events.PayoutEventPublisher;
 import io.github.orlandol23.payout.contracts.PayoutRequested;
+import io.github.orlandol23.payout.outbox.CurrentTrace;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -12,7 +12,7 @@ import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.kafka.KafkaException;
+import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
@@ -68,7 +68,8 @@ class PayoutServiceTest {
 
     private PayoutService service() {
         if (service == null) {
-            service = new PayoutService(repository, eventPublisher, currentTrace, FIXED_CLOCK);
+            service = new PayoutService(repository, eventPublisher, currentTrace,
+                    TransactionOperations.withoutTransaction(), FIXED_CLOCK);
         }
         return service;
     }
@@ -341,23 +342,18 @@ class PayoutServiceTest {
         }
 
         /**
-         * The honest half of having no outbox. A broker that is down must not
-         * turn a durable payout into a 500: the row is the queue, and the
-         * worker's claim scan finds it whether the event was published or not.
+         * The two writes share one transaction, which is what an outbox is. If
+         * the event cannot be written the payout must not exist either, so the
+         * failure has to reach the transaction instead of being logged.
          */
         @Test
-        @DisplayName("a broker failure does not fail the request, because the row is already durable")
-        void aPublishFailureDoesNotFailCreate() {
+        @DisplayName("an event that cannot be queued fails the request, so the row is rolled back with it")
+        void anUnqueuedEventRollsThePayoutBack() {
             when(repository.saveAndFlush(any(Payout.class))).thenAnswer(call -> call.getArgument(0));
-            doThrow(new KafkaException("no broker available")).when(eventPublisher).publish(any());
+            doThrow(new IllegalStateException("outbox is unavailable")).when(eventPublisher).publish(any());
 
-            // No assertThatCode wrapper: if the failure escaped, this line throws
-            // and the test fails, which is the assertion.
-            PayoutCreation creation = service().create(command(new BigDecimal("125.50"), "BRL", IDEMPOTENCY_KEY));
-
-            assertThat(creation.replayed()).as("still a 201, not a replay").isFalse();
-            assertThat(creation.payout().getStatus()).isEqualTo(PayoutStatus.PENDING);
-            verify(eventPublisher).publish(any());
+            assertThatThrownBy(() -> service().create(command(new BigDecimal("125.50"), "BRL", IDEMPOTENCY_KEY)))
+                    .isInstanceOf(IllegalStateException.class);
         }
     }
 

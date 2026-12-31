@@ -60,10 +60,10 @@ reached from `curl`:
        v
 +---------------+                              +-----------------+
 |  payout-api   |  --- payout.requested --->   |  payout-worker  | --- payout.requested.dlt -->
-|  Spring Boot  |  Kafka, keyed by payout id   |   Spring Boot   |     permanent + exhausted
+|  Spring Boot  |  outbox relay, then Kafka    |   Spring Boot   |     permanent + exhausted
 +---------------+                              +-----------------+
        |                                                |
-       |  INSERT status=PENDING        claim, settle, retry, and scan
+       |  payout + event, one commit   claim, settle, retry, and scan
        |                                the table for what Kafka missed
        |                                                |
        +--------------->  PostgreSQL  <-----------------+
@@ -80,7 +80,7 @@ broker off and every payout still settles, one scan interval later.
 | The same event delivered twice? | The claim is one conditional `UPDATE`. The second delivery matches no row |
 | Two workers on one payout? | Every claim mints a lock token and every later write is guarded by it, so a superseded worker changes nothing |
 | A worker dies holding a payout? | Its lock goes stale and the scan hands the row to another worker |
-| The broker is down? | The API still answers 201, and the scan finds the row |
+| The broker is down? | The API still answers 201. The event waits in an outbox committed with the payout, and the scan settles the row meanwhile |
 | A provider that keeps failing? | A bounded attempt budget, then a dead letter that says why |
 
 It began as an asynchronous write queue I designed in TypeScript. Porting it to
@@ -93,7 +93,7 @@ and a duplicated payout is a refund request.
 | Document | What it answers |
 | --- | --- |
 | [Architecture and guarantees](docs/ARCHITECTURE.md) | The flow, what "exactly once" means here, the data model, why one repository |
-| [Design decisions](docs/DESIGN.md) | The eight choices that matter and what was rejected for each |
+| [Design decisions](docs/DESIGN.md) | The eight choices that matter and what was rejected for each, and [ADR 1](docs/adr/0001-transactional-outbox.md) on the outbox |
 | [API reference](docs/API.md) | Requests, responses, the idempotency contract, every error type |
 | [Running and operating it](docs/OPERATIONS.md) | Services on the host, watching failures happen, configuration |
 | [Observability](docs/OBSERVABILITY.md) | The dashboard, one trace per payout, and what to look at first |
@@ -104,8 +104,8 @@ and a duplicated payout is a refund request.
 ## Development
 
 ```bash
-./mvnw test      # 126 unit, web slice and embedded Kafka tests, no Docker needed
-./mvnw verify    # the above, plus 38 integration tests against real PostgreSQL
+./mvnw test      # 125 unit, web slice and embedded Kafka tests, no Docker needed
+./mvnw verify    # the above, plus 51 integration tests against real PostgreSQL
 ```
 
 CI runs `verify` and then the two commands at the top of this page, against the

@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -58,6 +59,7 @@ public class PayoutProcessor {
     private final WorkerProperties properties;
     private final PayoutMetrics metrics;
     private final ObservationRegistry observations;
+    private final TransactionOperations transactions;
     private final Clock clock;
 
     public PayoutProcessor(PayoutClaimRepository repository,
@@ -68,6 +70,7 @@ public class PayoutProcessor {
                            WorkerProperties properties,
                            PayoutMetrics metrics,
                            ObservationRegistry observations,
+                           TransactionOperations transactions,
                            Clock clock) {
         this.repository = repository;
         this.settlementGateway = settlementGateway;
@@ -77,6 +80,7 @@ public class PayoutProcessor {
         this.properties = properties;
         this.metrics = metrics;
         this.observations = observations;
+        this.transactions = transactions;
         this.clock = clock;
     }
 
@@ -249,26 +253,31 @@ public class PayoutProcessor {
     }
 
     /**
-     * Terminal failure: the row first, the dead letter second.
+     * Terminal failure: the row and its dead letter, in one transaction.
      *
-     * <p>That order matters. Marking the row {@code FAILED} first means the
-     * payout can never be claimed again, so a crash between the two costs an
-     * alert and not a settlement attempt on a payout that is already finished.
-     * The reverse order would leave a {@code PROCESSING} row with a stale lock
-     * that the scan would eventually reclaim and try to settle again.
+     * <p>Nothing ever looks at a {@code FAILED} row again, so a dead letter that
+     * could be lost separately would be lost for good. Committed together, a
+     * crash at any point leaves either both or neither, and with neither the row
+     * is still {@code PROCESSING} under a lock that goes stale and is reclaimed.
      */
     private void giveUp(ClaimedPayout claimed, DeadLetterReason reason, String lastError) {
-        if (!repository.fail(claimed.id(), claimed.lockToken(), lastError, Instant.now(clock))) {
-            // No dead letter either. The row is not FAILED, so it is not
-            // finished, and announcing a terminal failure for a payout another
-            // worker is still settling would put a lie on the dead letter topic.
+        boolean failed = transactions.execute(status -> {
+            if (!repository.fail(claimed.id(), claimed.lockToken(), lastError, Instant.now(clock))) {
+                // No dead letter either. The row is not FAILED, so it is not
+                // finished, and announcing a terminal failure for a payout another
+                // worker is still settling would put a lie on the dead letter topic.
+                return false;
+            }
+            deadLetterPublisher.publish(claimed.toEvent(), reason, lastError, claimed.attempts());
+            return true;
+        });
+        if (!failed) {
             logLostLock(claimed, "be failed");
             return;
         }
         metrics.finished(reason == DeadLetterReason.PERMANENT
                 ? Outcome.FAILED_PERMANENT
                 : Outcome.FAILED_EXHAUSTED);
-        deadLetterPublisher.publish(claimed.toEvent(), reason, lastError, claimed.attempts());
     }
 
     /**

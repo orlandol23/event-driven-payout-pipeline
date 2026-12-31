@@ -15,11 +15,11 @@ provider. All of it is one trace, whichever way the payout travelled:
 | Hop | What carries the trace |
 | --- | --- |
 | client to API | the W3C `traceparent` header, if the caller sends one |
-| API to worker, over Kafka | a `traceparent` record header |
+| API to worker, over Kafka | a `traceparent` header, stored with the record in the outbox |
 | API to worker, through the table | `payouts.trace_parent`, written with the row |
 
 The third line is the one a tracing library does not give you. A payout whose
-event was lost, or a retry coming due half an hour later, is found by the claim
+event is still waiting for the broker, or a retry coming due half an hour later, is found by the claim
 scan, and the scan has no record to read a header from. Storing the
 `traceparent` on the row lets the scan continue the original trace instead of
 starting an unrelated one.
@@ -39,8 +39,8 @@ second pair of brackets, and paste it into Grafana under *Explore*, *Tempo*.
 | Oldest payout still due | near zero | Nobody is doing the work: no worker, no database, or more arriving than leaving |
 | Settled but not recorded | zero, always | A provider took money and the row does not say so. The payout will be sent again under the same id; a person should confirm the provider recognised it |
 | Locks lost | zero | Settlement is outliving `payout.worker.stale-lock` |
-| Messages the broker refused | zero | Events or dead letters were not published. The scan covers a lost event; nothing covers a lost dead letter yet |
-| Where claims come from | mostly `event` | A switch to `scan` means Kafka is down or losing events. Payouts still settle, later |
+| Oldest unpublished record | near zero | The broker is unreachable. Records are waiting in the outbox and nothing is lost |
+| Where claims come from | mostly `event` | A switch to `scan` means Kafka is down or slow. Payouts still settle, later |
 
 Consumer group lag is deliberately not on the dashboard. The table is the queue,
 so a topic with no lag says nothing about a retry that never ran. The age of the
@@ -56,9 +56,11 @@ oldest due row says it directly.
 | `payout.settlement` | histogram | `error`: the exception the provider call ended in, or `none` |
 | `payout.queue.depth` | gauge | `status`: `pending`, `processing` |
 | `payout.queue.oldest.due` | gauge, seconds | none |
-| `payout.events`, `payout.dead.letters` | counter | `result`: `published`, `failed` |
+| `payout.outbox.records` | counter | `topic`; `result`: `published`, `failed` |
+| `payout.outbox.pending` | gauge | none |
+| `payout.outbox.oldest` | gauge, seconds | none |
 
-Counters exist from startup at zero, so "never happened" and "never wired" do not
+The pipeline counters exist from startup at zero, so "never happened" and "never wired" do not
 look the same. No meter carries a payout id: that would be one time series per
 payout. The id is on the span and in the log instead.
 

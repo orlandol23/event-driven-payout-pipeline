@@ -49,8 +49,6 @@ public class PayoutMetrics {
     private final Map<Outcome, Counter> outcomes = new EnumMap<>(Outcome.class);
     private final Map<Source, Counter> claimsWon = new EnumMap<>(Source.class);
     private final Counter eventsWithNothingToClaim;
-    private final Counter deadLettersPublished;
-    private final Counter deadLettersLost;
     private final Timer timeToConfirm;
 
     public PayoutMetrics(MeterRegistry registry) {
@@ -64,8 +62,6 @@ public class PayoutMetrics {
             claimsWon.put(source, claims(registry, tag(source), "won"));
         }
         eventsWithNothingToClaim = claims(registry, tag(Source.EVENT), "nothing_to_claim");
-        deadLettersPublished = deadLetters(registry, "published");
-        deadLettersLost = deadLetters(registry, "failed");
         timeToConfirm = Timer.builder("payout.time.to.confirm")
                 .description("From the API accepting a payout to the worker confirming it, retries included")
                 .publishPercentileHistogram()
@@ -90,25 +86,10 @@ public class PayoutMetrics {
         eventsWithNothingToClaim.increment();
     }
 
-    public void deadLetterPublished() {
-        deadLettersPublished.increment();
-    }
-
-    public void deadLetterLost() {
-        deadLettersLost.increment();
-    }
-
     private static Counter claims(MeterRegistry registry, String source, String result) {
         return Counter.builder("payout.claims")
                 .description("Claims by the path that led to them and whether there was a row to take")
                 .tag("source", source)
-                .tag("result", result)
-                .register(registry);
-    }
-
-    private static Counter deadLetters(MeterRegistry registry, String result) {
-        return Counter.builder("payout.dead.letters")
-                .description("Dead letters by whether the broker accepted them")
                 .tag("result", result)
                 .register(registry);
     }

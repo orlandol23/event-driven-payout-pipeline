@@ -13,12 +13,14 @@
     <description>Asynchronous payout pipeline: Spring Boot, PostgreSQL and Kafka</description>
 
     <!--
-      payout-contracts is listed first because both services depend on it. Maven
+      payout-contracts and payout-outbox are listed first because both services
+      depend on them. Maven
       orders the reactor by the dependency graph rather than by this list, so the
       order here is documentation, not configuration.
     -->
     <modules>
         <module>payout-contracts</module>
+        <module>payout-outbox</module>
         <module>payout-api</module>
         <module>payout-worker</module>
     </modules>

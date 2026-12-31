@@ -32,24 +32,19 @@ spring:
 
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
-    template:
-      observation-enabled: true
-    # The worker produces exactly one kind of record: a dead letter. Same
-    # settings as the API's producer, for the same reasons, and deliberately not
-    # a second opinion on durability in the service that decides a payout is
-    # beyond saving.
+    # Used by the outbox relay and by nothing else. Same settings as the API's
+    # producer, because either service may be relaying the other's records.
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
-      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      # A string, because the outbox already holds the JSON that was decided in the
+      # transaction. It also means no Java type name can leak onto the wire.
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
       acks: all
       properties:
         enable.idempotence: true
         max.block.ms: 5000
         delivery.timeout.ms: 10000
         request.timeout.ms: 5000
-        # No __TypeId__ header: a consumer of the dead letter topic is told what
-        # to expect by its own configuration, not by our package layout.
-        spring.json.add.type.headers: false
     consumer:
       # No group-id here on purpose: it lives on @KafkaListener, next to the
       # listener it scales, so there is one place to read it.
@@ -88,6 +83,12 @@ spring:
       observation-enabled: true
 
 payout:
+  outbox:
+    # The same relay the API runs. Whichever is up drains the table for both.
+    relay-enabled: ${PAYOUT_OUTBOX_RELAY_ENABLED:true}
+    poll-interval: ${PAYOUT_OUTBOX_POLL_INTERVAL:1s}
+    batch-size: ${PAYOUT_OUTBOX_BATCH_SIZE:100}
+    retention: ${PAYOUT_OUTBOX_RETENTION:7d}
   worker:
     # How many settlement attempts a payout gets before it is failed and dead
     # lettered. Counted at claim time, so a worker that dies mid-settlement

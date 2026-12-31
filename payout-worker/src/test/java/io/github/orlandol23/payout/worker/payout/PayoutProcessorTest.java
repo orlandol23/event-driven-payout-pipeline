@@ -20,6 +20,7 @@ import org.mockito.Captor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -116,6 +117,7 @@ class PayoutProcessorTest {
                     new WorkerProperties(MAX_ATTEMPTS, Duration.ofMinutes(5), Duration.ofSeconds(15), false, 50),
                     new PayoutMetrics(meters),
                     ObservationRegistry.NOOP,
+                    TransactionOperations.withoutTransaction(),
                     FIXED_CLOCK);
         }
         return processor;

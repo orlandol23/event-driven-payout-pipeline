@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Guards the thing the worker can most easily get wrong: not starting.
  *
  * <p>{@code auto-startup=false} keeps the listener container from trying to
- * reach a broker and {@code poll-enabled=false} keeps the claim scan from
+ * reach a broker, and the other two keep the claim scan and the outbox relay from
  * reaching for a database, so this stays a pure "does the context wire up" test
  * with no infrastructure at all. That the listener actually consumes is
  * {@code PayoutRequestedListenerTest}'s job, against an embedded broker; that
@@ -27,7 +27,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest(properties = {
         "spring.kafka.listener.auto-startup=false",
-        "payout.worker.poll-enabled=false"
+        "payout.worker.poll-enabled=false",
+        "payout.outbox.relay-enabled=false"
 })
 class PayoutWorkerApplicationTests {
 

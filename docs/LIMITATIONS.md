@@ -14,7 +14,7 @@ What works today, and is covered by tests:
 | Flyway migration, PostgreSQL, `ddl-auto: validate` | Implemented |
 | Idempotency by `Idempotency-Key` header, enforced by a partial unique index | Implemented |
 | Correlation id: accepted, sanitised, persisted, echoed, put in the MDC | Implemented |
-| `payout.requested` published on create, keyed by payout id, correlation id in a record header | Implemented |
+| `payout.requested` committed with the payout and published by a relay, keyed by payout id, correlation id in a record header | Implemented |
 | The worker consumes it with manual acknowledgement, and survives a poison payload | Implemented |
 | An `Idempotency-Key` reused with a different body is `422`, not the first payout | Implemented |
 | Atomic claim: one conditional `UPDATE`, so a redelivered event settles nothing twice | Implemented |
@@ -23,7 +23,8 @@ What works today, and is covered by tests:
 | Settlement through a gateway with a transient versus permanent error taxonomy | Implemented, **simulated** |
 | Retry with a fixed backoff ladder and a bounded attempt budget | Implemented |
 | Dead letter topic `payout.requested.dlt`, with the failure diagnosed in headers | Implemented |
-| Claim scan: due retries, stale locks, and rows whose event was never published | Implemented |
+| Claim scan: due retries, stale locks, and rows whose event has not arrived | Implemented |
+| Transactional outbox for the event and the dead letter; see [ADR 1](adr/0001-transactional-outbox.md) | Implemented |
 | Metrics, one trace per payout across both services, and a dashboard; see [Observability](OBSERVABILITY.md) | Implemented |
 | Integration tests against real PostgreSQL via Testcontainers, and against an embedded Kafka broker | Implemented |
 
@@ -32,7 +33,6 @@ What is **not** implemented yet:
 | Missing | Where it stands |
 | --- | --- |
 | **Real settlement.** The gateway is simulated and moves no money | Not planned; this is a portfolio |
-| Transactional outbox. A publish that fails leaves a `PENDING` row and no event | [Roadmap](ROADMAP.md), phase 6; the claim scan bounds it today |
 | A consumer or replay tool for `payout.requested.dlt`. Records land there and nothing drains them | [Roadmap](ROADMAP.md), phase 5 |
 | A written deployment design | [Roadmap](ROADMAP.md), phase 5 |
 
@@ -66,11 +66,9 @@ Named here rather than discovered in review:
   that puts a corrected payout back on `payout.requested` is the obvious next
   thing and is not written; today the topic is somewhere to look, not somewhere
   work gets done.
-- **A dead letter that fails to publish is only a log line.** The row is marked
-  `FAILED` first, on purpose, so a broker outage between the two costs the alert
-  rather than leaving a stale lock that gets settled again. The same gap as the
-  missing outbox, and bounded the same way: `GET /payouts/{id}` still tells the
-  truth.
+- **The outbox relay polls.** Two services asking once a second is nothing for
+  PostgreSQL and is still work done to find nothing. At a volume where that shows,
+  change data capture replaces the relay and reads the same table.
 - **The claim scan is one instance's whole table.** `FOR UPDATE SKIP LOCKED`
   means several workers can sweep at once without fighting, but every one of
   them scans from the oldest row each interval. That is right at this size and
