@@ -128,9 +128,12 @@ WARN  [demo-transient] i.g.o.p.w.p.PayoutProcessor - Payout 3b0a...91 failed
 `nextAttemptAt` a minute out. The claim scan picks it up when it comes due,
 tries again, and after the fifth attempt the payout is `FAILED` and a record
 lands on `payout.requested.dlt` with `X-Failure-Kind: exhausted`. On the default
-ladder that is 1 + 5 + 30 + 30 minutes of waiting, so set
-`PAYOUT_WORKER_MAX_ATTEMPTS=2` if you would rather watch it happen inside a
-coffee break.
+ladder that is 1 + 5 + 30 + 30 minutes of waiting. To see it in seconds, start the
+worker with a shorter one:
+
+```bash
+PAYOUT_WORKER_BACKOFF=2s PAYOUT_WORKER_POLL_INTERVAL=1s docker compose up -d --wait payout-worker
+```
 
 A permanent failure, dead lettered on the first attempt. Ends in `.66`:
 
@@ -151,7 +154,55 @@ WARN  [demo-permanent] i.g.o.p.w.p.PayoutDeadLetterPublisher - Dead lettered
 
 `http://localhost:8090` shows the record on `payout.requested.dlt`: the original
 event as the body, and `X-Failure-Kind: permanent` with `X-Failure-Reason`,
-`X-Attempts` and `X-Correlation-Id` beside it. Nothing consumes that topic yet.
+`X-Attempts` and `X-Correlation-Id` beside it.
+
+## Putting a failed payout back
+
+`./scripts/recovery-drill.sh` runs this whole section against the compose stack.
+
+A payout that ran out of attempts failed because the provider was unavailable, so
+once the provider is back it is worth asking again. The worker lists the failures
+and takes one back on its management port, which compose publishes on an ephemeral
+port:
+
+```bash
+WORKER=http://$(docker compose port payout-worker 8081)
+
+curl -s $WORKER/actuator/deadletters
+
+curl -s -X POST $WORKER/actuator/deadletters/3b0a...91 \
+  -H 'Content-Type: application/json' \
+  -d '{"requestedBy": "ana", "reason": "provider is back"}'
+```
+
+| Answer | Meaning |
+| --- | --- |
+| 200 `queued` | `PENDING` again, attempts back to zero, and an event on its way |
+| 400 | `requestedBy` and `reason` are both required |
+| 404 `not_found` | no such payout |
+| 409 `not_failed` | it is settled, in progress, or somebody replayed it first |
+| 409 `not_retryable` | the provider rejected it; correct it and create a new payout |
+
+**The payout keeps its id.** Unavailable is not the same as unpaid: the provider may
+have moved the money and failed to say so. Under the same id it recognises the
+payout and pays nothing; under a new one it would pay again. Never "fix" an
+exhausted payout by creating another.
+
+Who asked, why, and what the payout looked like before are kept in
+`payout_replays`.
+
+This endpoint has no authentication, like everything else here. Its port must not
+be reachable by anyone who should not be moving payouts.
+
+## Stopping and deploying
+
+`docker compose stop payout-worker` lets the worker finish the payout it is
+settling and give back the ones it has not started. See
+[A process is stopped politely](FAILURES.md#a-process-is-stopped-politely). Whatever
+runs it in production has to wait longer than the worker's own 30 seconds before
+killing it, which on Kubernetes is `terminationGracePeriodSeconds: 40`.
+
+## Working without the broker
 
 To watch the claim scan instead of the Kafka path, stop the broker
 (`docker compose stop kafka`) and create a payout. The API still answers 201,
@@ -179,9 +230,12 @@ overridable by environment variable. All of them are in `.env.example`.
 | --- | --- | --- | --- |
 | `payout.worker.max-attempts` | `PAYOUT_WORKER_MAX_ATTEMPTS` | `5` | Attempts before a payout is failed and dead lettered |
 | `payout.worker.stale-lock` | `PAYOUT_WORKER_STALE_LOCK` | `5m` | How long a claimed row may stay locked before another worker may take it |
+| `payout.worker.settlement-timeout` | `PAYOUT_WORKER_SETTLEMENT_TIMEOUT` | `5s` | How long the provider gets to answer. Times the batch size, it must be shorter than `stale-lock` |
+| `payout.worker.backoff` | `PAYOUT_WORKER_BACKOFF` | `1m,5m,30m` | The wait after each failed attempt; the last one repeats |
 | `payout.worker.poll-interval` | `PAYOUT_WORKER_POLL_INTERVAL` | `15s` | How often the claim scan runs |
 | `payout.worker.poll-batch-size` | `PAYOUT_WORKER_POLL_BATCH_SIZE` | `50` | Rows one scan claims |
 | `payout.worker.poll-enabled` | `PAYOUT_WORKER_POLL_ENABLED` | `true` | Whether the scan exists at all |
+| `spring.kafka.consumer.max-poll-records` | `PAYOUT_WORKER_MAX_POLL_RECORDS` | `50` | Records one poll returns; times the settlement timeout, it must be shorter than five minutes |
 | `payout.worker.settlement.*` | `PAYOUT_WORKER_SETTLEMENT_*` | see above | Latency and the simulated failure triggers |
 
 The worker reads the same `PAYOUT_DB_*` variables as the API. It has no Flyway

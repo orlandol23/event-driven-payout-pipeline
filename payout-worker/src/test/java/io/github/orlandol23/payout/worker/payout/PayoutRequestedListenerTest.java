@@ -244,6 +244,13 @@ class PayoutRequestedListenerTest {
     }
 
     @Test
+    @DisplayName("a stopping container finishes the record in hand and leaves the rest of the poll to others")
+    void stopsAfterTheCurrentRecord() {
+        assertThat(registry.getListenerContainers()).allSatisfy(container ->
+                assertThat(container.getContainerProperties().isStopImmediate()).isTrue());
+    }
+
+    @Test
     @DisplayName("a malformed payload is skipped, and the next valid record is still consumed")
     void aPoisonRecordDoesNotStopTheContainer() {
         rawBytes.send(new ProducerRecord<>(PayoutTopics.PAYOUT_REQUESTED,

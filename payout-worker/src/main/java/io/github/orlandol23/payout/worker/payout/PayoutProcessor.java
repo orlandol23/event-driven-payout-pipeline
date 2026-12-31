@@ -262,7 +262,7 @@ public class PayoutProcessor {
      */
     private void giveUp(ClaimedPayout claimed, DeadLetterReason reason, String lastError) {
         boolean failed = transactions.execute(status -> {
-            if (!repository.fail(claimed.id(), claimed.lockToken(), lastError, Instant.now(clock))) {
+            if (!repository.fail(claimed.id(), claimed.lockToken(), reason, lastError, Instant.now(clock))) {
                 // No dead letter either. The row is not FAILED, so it is not
                 // finished, and announcing a terminal failure for a payout another
                 // worker is still settling would put a lie on the dead letter topic.

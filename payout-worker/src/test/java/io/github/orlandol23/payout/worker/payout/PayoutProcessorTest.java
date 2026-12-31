@@ -27,6 +27,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -66,6 +67,10 @@ class PayoutProcessorTest {
     /** The token this worker's claim minted. Every transition is fenced on it. */
     private static final UUID LOCK_TOKEN = UUID.fromString("11111111-2222-4333-8444-555555555555");
     private static final int MAX_ATTEMPTS = 3;
+    private static final WorkerProperties PROPERTIES = new WorkerProperties(
+            MAX_ATTEMPTS, Duration.ofMinutes(5), Duration.ofSeconds(5),
+            List.of(Duration.ofMinutes(1), Duration.ofMinutes(5), Duration.ofMinutes(30)),
+            Duration.ofSeconds(15), false, 50);
 
     private static final UUID PAYOUT_ID = UUID.randomUUID();
 
@@ -103,7 +108,7 @@ class PayoutProcessorTest {
         lenient().when(repository.renewLock(any(), any(), any())).thenReturn(true);
         lenient().when(repository.confirm(any(), any(), any())).thenReturn(true);
         lenient().when(repository.scheduleRetry(any(), any(), any(), any(), any())).thenReturn(true);
-        lenient().when(repository.fail(any(), any(), any(), any())).thenReturn(true);
+        lenient().when(repository.fail(any(), any(), any(), any(), any())).thenReturn(true);
     }
 
     private PayoutProcessor processor() {
@@ -112,9 +117,9 @@ class PayoutProcessorTest {
                     repository,
                     settlementGateway,
                     new ErrorClassifier(),
-                    new BackoffSchedule(),
+                    new BackoffSchedule(PROPERTIES),
                     deadLetterPublisher,
-                    new WorkerProperties(MAX_ATTEMPTS, Duration.ofMinutes(5), Duration.ofSeconds(15), false, 50),
+                    PROPERTIES,
                     new PayoutMetrics(meters),
                     ObservationRegistry.NOOP,
                     TransactionOperations.withoutTransaction(),
@@ -140,7 +145,7 @@ class PayoutProcessorTest {
             verifyNoInteractions(settlementGateway, deadLetterPublisher);
             verify(repository, never()).confirm(any(), any(), any());
             verify(repository, never()).scheduleRetry(any(), any(), any(), any(), any());
-            verify(repository, never()).fail(any(), any(), any(), any());
+            verify(repository, never()).fail(any(), any(), any(), any(), any());
         }
 
         @Test
@@ -183,7 +188,7 @@ class PayoutProcessorTest {
             // First attempt failed, so one minute from the fixed clock.
             verify(repository).scheduleRetry(eq(PAYOUT_ID), eq(LOCK_TOKEN), eq(Instant.parse("2026-07-27T10:16:30Z")),
                     any(), eq(NOW));
-            verify(repository, never()).fail(any(), any(), any(), any());
+            verify(repository, never()).fail(any(), any(), any(), any(), any());
             verifyNoInteractions(deadLetterPublisher);
         }
 
@@ -221,7 +226,7 @@ class PayoutProcessorTest {
             processor().process(claimed(MAX_ATTEMPTS));
 
             verify(repository, never()).scheduleRetry(any(), any(), any(), any(), any());
-            verify(repository).fail(eq(PAYOUT_ID), eq(LOCK_TOKEN), lastErrorCaptor.capture(), eq(NOW));
+            verify(repository).fail(eq(PAYOUT_ID), eq(LOCK_TOKEN), eq(DeadLetterReason.EXHAUSTED), lastErrorCaptor.capture(), eq(NOW));
             assertThat(lastErrorCaptor.getValue()).contains("provider is still down");
             verify(deadLetterPublisher).publish(any(), eq(DeadLetterReason.EXHAUSTED), any(), eq(MAX_ATTEMPTS));
         }
@@ -238,7 +243,7 @@ class PayoutProcessorTest {
             processor().process(claimed(1));
 
             verify(repository).scheduleRetry(eq(PAYOUT_ID), eq(LOCK_TOKEN), any(), any(), eq(NOW));
-            verify(repository, never()).fail(any(), any(), any(), any());
+            verify(repository, never()).fail(any(), any(), any(), any(), any());
         }
     }
 
@@ -255,7 +260,7 @@ class PayoutProcessorTest {
             processor().process(claimed(1));
 
             verify(repository, never()).scheduleRetry(any(), any(), any(), any(), any());
-            verify(repository).fail(eq(PAYOUT_ID), eq(LOCK_TOKEN), lastErrorCaptor.capture(), eq(NOW));
+            verify(repository).fail(eq(PAYOUT_ID), eq(LOCK_TOKEN), eq(DeadLetterReason.PERMANENT), lastErrorCaptor.capture(), eq(NOW));
             assertThat(lastErrorCaptor.getValue()).isEqualTo("SettlementRejectedException: account closed");
             verify(deadLetterPublisher).publish(any(), eq(DeadLetterReason.PERMANENT), any(), eq(1));
         }
@@ -291,7 +296,7 @@ class PayoutProcessorTest {
             processor().process(claimed(MAX_ATTEMPTS + 1));
 
             verifyNoInteractions(settlementGateway);
-            verify(repository).fail(eq(PAYOUT_ID), eq(LOCK_TOKEN), any(), eq(NOW));
+            verify(repository).fail(eq(PAYOUT_ID), eq(LOCK_TOKEN), eq(DeadLetterReason.EXHAUSTED), any(), eq(NOW));
             verify(deadLetterPublisher).publish(any(), eq(DeadLetterReason.EXHAUSTED), any(),
                     eq(MAX_ATTEMPTS + 1));
         }
@@ -370,7 +375,7 @@ class PayoutProcessorTest {
             verifyNoInteractions(settlementGateway, deadLetterPublisher);
             verify(repository, never()).confirm(any(), any(), any());
             verify(repository, never()).scheduleRetry(any(), any(), any(), any(), any());
-            verify(repository, never()).fail(any(), any(), any(), any());
+            verify(repository, never()).fail(any(), any(), any(), any(), any());
         }
 
         @Test
@@ -400,13 +405,13 @@ class PayoutProcessorTest {
             // A dead letter says "this payout is finished and nobody should
             // expect it to settle". Publishing that while the row is still
             // PROCESSING under another worker puts a lie on the topic.
-            when(repository.fail(eq(PAYOUT_ID), eq(LOCK_TOKEN), any(), any())).thenReturn(false);
+            when(repository.fail(eq(PAYOUT_ID), eq(LOCK_TOKEN), any(), any(), any())).thenReturn(false);
             doThrow(new SettlementRejectedException("account closed"))
                     .when(settlementGateway).settle(any());
 
             processor().process(claimed(1));
 
-            verify(repository).fail(eq(PAYOUT_ID), eq(LOCK_TOKEN), any(), any());
+            verify(repository).fail(eq(PAYOUT_ID), eq(LOCK_TOKEN), any(), any(), any());
             verifyNoInteractions(deadLetterPublisher);
         }
 
@@ -425,7 +430,7 @@ class PayoutProcessorTest {
             verify(settlementGateway).settle(any());
             verify(repository).confirm(PAYOUT_ID, LOCK_TOKEN, NOW);
             verify(repository, never()).scheduleRetry(any(), any(), any(), any(), any());
-            verify(repository, never()).fail(any(), any(), any(), any());
+            verify(repository, never()).fail(any(), any(), any(), any(), any());
             verifyNoInteractions(deadLetterPublisher);
         }
 

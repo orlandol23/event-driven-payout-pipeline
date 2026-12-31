@@ -10,6 +10,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.event.ContextClosedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -54,6 +56,9 @@ public class PayoutPoller {
 
     private static final String TRACE_PARENT = "traceparent";
 
+    /** Set once, when the context starts closing, and read between payouts. */
+    private volatile boolean stopping;
+
     private final PayoutClaimRepository repository;
     private final PayoutProcessor processor;
     private final WorkerProperties properties;
@@ -90,6 +95,9 @@ public class PayoutPoller {
     @Scheduled(fixedDelayString = "${payout.worker.poll-interval}",
             initialDelayString = "${payout.worker.poll-interval}")
     public void claimDuePayouts() {
+        if (stopping) {
+            return;
+        }
         List<ClaimedPayout> due;
         try {
             due = repository.claimDue(properties.pollBatchSize(), Instant.now(clock));
@@ -110,6 +118,10 @@ public class PayoutPoller {
                 due.size());
 
         for (ClaimedPayout claimed : due) {
+            if (stopping) {
+                release(claimed);
+                continue;
+            }
             // The correlation id comes off the row rather than a record header,
             // because there is no record: these payouts are here precisely
             // because nothing was delivered for them. The log line still joins
@@ -125,6 +137,30 @@ public class PayoutPoller {
             } finally {
                 MDC.remove(CorrelationId.MDC_KEY);
             }
+        }
+    }
+
+    /**
+     * Finish the payout in hand, give the rest back.
+     *
+     * <p>This event is published before any bean is stopped, so the scan learns of
+     * a shutdown while it still has a database to release rows in. The scheduler
+     * then waits for the running scan, as {@code application.yml} asks it to.
+     */
+    @EventListener(ContextClosedEvent.class)
+    public void stopTakingWork() {
+        stopping = true;
+    }
+
+    private void release(ClaimedPayout claimed) {
+        try {
+            if (repository.release(claimed.id(), claimed.lockToken(), Instant.now(clock))) {
+                log.info("Released payout {} unprocessed: this worker is shutting down", claimed.id());
+            }
+        } catch (RuntimeException failure) {
+            // The row keeps its lock and is reclaimed when it goes stale, which
+            // is what would have happened to all of them without this method.
+            log.warn("Could not release payout {}; its lock will go stale instead", claimed.id(), failure);
         }
     }
 

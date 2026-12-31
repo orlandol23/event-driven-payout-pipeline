@@ -47,6 +47,9 @@ jobs:
       - name: Run the demo
         run: ./scripts/demo.sh
 
+      - name: Take the provider down and replay what failed
+        run: ./scripts/recovery-drill.sh
+
       - name: Check the traces and the dashboard
         run: ./scripts/check-telemetry.sh
 

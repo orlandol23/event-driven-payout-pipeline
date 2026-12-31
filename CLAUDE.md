@@ -47,10 +47,11 @@ and versioned separately.
 ```bash
 docker compose up -d --build --wait                       # the whole stack
 ./scripts/demo.sh                                         # asserts the README walk-through
+./scripts/recovery-drill.sh                               # asserts the dead letter replay; restarts the worker
 ./scripts/check-telemetry.sh                              # asserts traces and dashboard; stops Kafka briefly
 docker compose up -d --wait postgres kafka kafka-ui       # infrastructure only
-./mvnw -B test                         # 125 tests, no Docker needed
-./mvnw -B verify                       # the above plus 51 Testcontainers ITs
+./mvnw -B test                         # 142 tests, no Docker needed
+./mvnw -B verify                       # the above plus 61 Testcontainers ITs
 ./mvnw -pl payout-api spring-boot:run  # migrates the schema, then serves HTTP
 ```
 
@@ -59,7 +60,7 @@ in-process KRaft broker from `spring-kafka-test`, not Testcontainers, so they
 need no Docker. `verify` adds the Testcontainers integration tests, which are
 PostgreSQL only; with no Docker daemon they are skipped by `@EnabledIf` and the
 failsafe output reports them per module (`Skipped: 9` for the outbox,
-`Skipped: 21` for the API, `Skipped: 21` for the worker), never as one number. Seeing those means the
+`Skipped: 21` for the API, `Skipped: 31` for the worker), never as one number. Seeing those means the
 daemon is missing, not that the tests passed. CI runs on `ubuntu-latest`, which
 ships the daemon, so they run for real there.
 
@@ -90,6 +91,12 @@ added. The README stays under 150 lines: detail belongs in the document under
   transaction of the change it announces, and `append` throws without one. The
   relay marks rows one by one; never replace that with a cursor on the id, because
   ids do not become visible in order. See `docs/adr/0001-transactional-outbox.md`.
+- A replay keeps the payout id. Never "fix" an exhausted payout with a new one: the
+  provider may have paid it, and only the same id lets it say so.
+- The files in `payout-contracts/src/test/resources/events/` are records as they were
+  written. Do not edit them to make a test pass; see `docs/EVENTS.md`.
+- `docs/FAILURES.md` links tests by method name, and other projects link to that page.
+  Rename a test there and here in one change.
 - The table is the source of truth; Kafka is a latency optimisation. The poller
   that sweeps due retries, stale locks and lost publishes is what makes that
   true. A change that assumes the event always arrives breaks the guarantee.

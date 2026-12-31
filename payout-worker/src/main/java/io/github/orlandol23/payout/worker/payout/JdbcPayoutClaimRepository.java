@@ -159,9 +159,23 @@ public class JdbcPayoutClaimRepository implements PayoutClaimRepository {
                AND status = 'PROCESSING'
             """;
 
+    /** Back to exactly what it was before the claim, attempt included. */
+    private static final String RELEASE = """
+            UPDATE payouts
+               SET status     = 'PENDING',
+                   attempts   = attempts - 1,
+                   locked_at  = NULL,
+                   lock_token = NULL,
+                   updated_at = :now
+             WHERE id = :id
+               AND lock_token = :lockToken
+               AND status = 'PROCESSING'
+            """;
+
     private static final String FAIL = """
             UPDATE payouts
                SET status          = 'FAILED',
+                   failure_kind    = :failureKind,
                    locked_at       = NULL,
                    lock_token      = NULL,
                    next_attempt_at = NULL,
@@ -255,8 +269,18 @@ public class JdbcPayoutClaimRepository implements PayoutClaimRepository {
     }
 
     @Override
-    public boolean fail(UUID payoutId, UUID lockToken, String lastError, Instant now) {
+    public boolean release(UUID payoutId, UUID lockToken, Instant now) {
+        return jdbcClient.sql(RELEASE)
+                .param("id", payoutId)
+                .param("lockToken", lockToken)
+                .param("now", at(now))
+                .update() == 1;
+    }
+
+    @Override
+    public boolean fail(UUID payoutId, UUID lockToken, DeadLetterReason reason, String lastError, Instant now) {
         return jdbcClient.sql(FAIL)
+                .param("failureKind", reason.wireValue())
                 .param("id", payoutId)
                 .param("lockToken", lockToken)
                 .param("lastError", PayoutClaimRepository.truncateLastError(lastError))

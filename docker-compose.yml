@@ -204,6 +204,11 @@ services:
       <<: *service-environment
       PAYOUT_WORKER_MAX_ATTEMPTS: ${PAYOUT_WORKER_MAX_ATTEMPTS:-5}
       PAYOUT_WORKER_POLL_INTERVAL: ${PAYOUT_WORKER_POLL_INTERVAL:-15s}
+      PAYOUT_WORKER_BACKOFF: ${PAYOUT_WORKER_BACKOFF:-1m,5m,30m}
+      PAYOUT_WORKER_SETTLEMENT_TRANSIENT_CENTS: ${PAYOUT_WORKER_SETTLEMENT_TRANSIENT_CENTS:-13}
+    # Docker's default is ten seconds and then SIGKILL. The worker asks for up to
+    # thirty to finish what it is settling.
+    stop_grace_period: 40s
     ports:
       - "127.0.0.1::8081"
     depends_on:

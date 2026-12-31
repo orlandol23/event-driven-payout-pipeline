@@ -81,7 +81,10 @@ broker off and every payout still settles, one scan interval later.
 | Two workers on one payout? | Every claim mints a lock token and every later write is guarded by it, so a superseded worker changes nothing |
 | A worker dies holding a payout? | Its lock goes stale and the scan hands the row to another worker |
 | The broker is down? | The API still answers 201. The event waits in an outbox committed with the payout, and the scan settles the row meanwhile |
-| A provider that keeps failing? | A bounded attempt budget, then a dead letter that says why |
+| A provider that keeps failing? | A bounded attempt budget, then a dead letter that says why, and a replay that keeps the payout id |
+
+Each of these, and every other failure this pipeline is known to have, is matched to
+the test that proves it in [What happens when it breaks](docs/FAILURES.md).
 
 It began as an asynchronous write queue I designed in TypeScript. Porting it to
 Java is the argument: the pattern is a property of the design, not of the
@@ -96,6 +99,8 @@ and a duplicated payout is a refund request.
 | [Design decisions](docs/DESIGN.md) | The eight choices that matter and what was rejected for each, and [ADR 1](docs/adr/0001-transactional-outbox.md) on the outbox |
 | [API reference](docs/API.md) | Requests, responses, the idempotency contract, every error type |
 | [Running and operating it](docs/OPERATIONS.md) | Services on the host, watching failures happen, configuration |
+| [What happens when it breaks](docs/FAILURES.md) | Every failure, the outcome, and its test |
+| [Events](docs/EVENTS.md) | What is on each topic, and the rule for changing it |
 | [Observability](docs/OBSERVABILITY.md) | The dashboard, one trace per payout, and what to look at first |
 | [Testing](docs/TESTING.md) | What each layer of tests proves, and what it does not |
 | [Scope and known limitations](docs/LIMITATIONS.md) | What is implemented, what is not, and what would break at scale |
@@ -104,8 +109,8 @@ and a duplicated payout is a refund request.
 ## Development
 
 ```bash
-./mvnw test      # 125 unit, web slice and embedded Kafka tests, no Docker needed
-./mvnw verify    # the above, plus 51 integration tests against real PostgreSQL
+./mvnw test      # 142 unit, web slice and embedded Kafka tests, no Docker needed
+./mvnw verify    # the above, plus 61 integration tests against real PostgreSQL
 ```
 
 CI runs `verify` and then the two commands at the top of this page, against the

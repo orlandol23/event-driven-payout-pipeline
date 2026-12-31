@@ -27,6 +27,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -60,7 +63,8 @@ class PayoutPollerTest {
         poller = new PayoutPoller(
                 repository,
                 processor,
-                new WorkerProperties(5, Duration.ofMinutes(5), Duration.ofSeconds(15), true, BATCH_SIZE),
+                new WorkerProperties(5, Duration.ofMinutes(5), Duration.ofSeconds(5),
+                        List.of(Duration.ofMinutes(1)), Duration.ofSeconds(15), true, BATCH_SIZE),
                 new PayoutMetrics(meters),
                 observations,
                 FIXED_CLOCK);
@@ -119,7 +123,28 @@ class PayoutPollerTest {
         // is still exactly where it was. An exception escaping a @Scheduled
         // method is a poller that stops for good.
         assertThatCode(poller::claimDuePayouts).doesNotThrowAnyException();
-        verify(processor, org.mockito.Mockito.never()).process(any());
+        verify(processor, never()).process(any());
+    }
+
+    @Test
+    @DisplayName("a shutdown finishes the payout in hand and gives the rest of the batch back")
+    void aShutdownReleasesTheRestOfTheBatch() {
+        ClaimedPayout inHand = claimed();
+        ClaimedPayout untouched = claimed();
+        when(repository.claimDue(BATCH_SIZE, NOW)).thenReturn(List.of(inHand, untouched));
+        doAnswer(call -> {
+            poller.stopTakingWork();
+            return null;
+        }).when(processor).process(inHand);
+
+        poller.claimDuePayouts();
+
+        verify(processor, never()).process(untouched);
+        verify(repository).release(untouched.id(), untouched.lockToken(), NOW);
+        verify(repository, never()).release(inHand.id(), inHand.lockToken(), NOW);
+
+        poller.claimDuePayouts();
+        verify(repository, times(1)).claimDue(BATCH_SIZE, NOW);
     }
 
     @Test

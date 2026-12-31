@@ -23,6 +23,10 @@ What works today, and is covered by tests:
 | Settlement through a gateway with a transient versus permanent error taxonomy | Implemented, **simulated** |
 | Retry with a fixed backoff ladder and a bounded attempt budget | Implemented |
 | Dead letter topic `payout.requested.dlt`, with the failure diagnosed in headers | Implemented |
+| A deadline on the provider call, after which the outcome counts as unknown and is retried | Implemented |
+| Replay of an exhausted payout, under the same id and with an audit row; see [Operations](OPERATIONS.md#putting-a-failed-payout-back) | Implemented |
+| A shutdown that finishes the payout in hand and gives the rest back | Implemented |
+| A versioned event with a tested compatibility rule; see [Events](EVENTS.md) | Implemented |
 | Claim scan: due retries, stale locks, and rows whose event has not arrived | Implemented |
 | Transactional outbox for the event and the dead letter; see [ADR 1](adr/0001-transactional-outbox.md) | Implemented |
 | Metrics, one trace per payout across both services, and a dashboard; see [Observability](OBSERVABILITY.md) | Implemented |
@@ -33,7 +37,6 @@ What is **not** implemented yet:
 | Missing | Where it stands |
 | --- | --- |
 | **Real settlement.** The gateway is simulated and moves no money | Not planned; this is a portfolio |
-| A consumer or replay tool for `payout.requested.dlt`. Records land there and nothing drains them | [Roadmap](ROADMAP.md), phase 5 |
 | A written deployment design | [Roadmap](ROADMAP.md), phase 5 |
 
 Other things this deliberately does not do:
@@ -61,11 +64,11 @@ Named here rather than discovered in review:
   stack trace, and the worker truncates deliberately rather than letting a stack
   trace define the row size. The full trace goes to the log under the
   correlation id, where it can be read whole and expires on the log's retention.
-- **Nothing consumes `payout.requested.dlt`.** Failures land there with the
-  original event and a diagnosis in headers, and then they sit. A replay tool
-  that puts a corrected payout back on `payout.requested` is the obvious next
-  thing and is not written; today the topic is somewhere to look, not somewhere
-  work gets done.
+- **Replaying is one payout at a time.** After a long outage somebody has to loop over
+  the list, which shows the latest hundred. A bulk replay is easy to write and easy to
+  regret, so it waits for a need.
+- **The replay endpoint trusts whoever reaches it.** `requestedBy` is what the caller
+  typed, not who they are. It is an audit trail for people who are already allowed in.
 - **The outbox relay polls.** Two services asking once a second is nothing for
   PostgreSQL and is still work done to find nothing. At a volume where that shows,
   change data capture replaces the relay and reads the same table.

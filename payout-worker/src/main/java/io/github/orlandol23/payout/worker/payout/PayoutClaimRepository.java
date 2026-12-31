@@ -8,7 +8,7 @@ import java.util.UUID;
 /**
  * The worker's entire view of the {@code payouts} table.
  *
- * <p>Six statements, no entity, no persistence context. The API owns the schema
+ * <p>A handful of statements, no entity, no persistence context. The API owns the schema
  * and the row's shape; the worker owns the transitions on it and reads exactly
  * the columns it needs to make them. That narrowness is the price of two
  * services sharing one database, and it is cheap only as long as it is actually
@@ -121,11 +121,26 @@ public interface PayoutClaimRepository {
     boolean scheduleRetry(UUID payoutId, UUID lockToken, Instant nextAttemptAt, String lastError, Instant now);
 
     /**
-     * Marks a payout {@code FAILED} and releases the lock. Terminal.
+     * Gives back a payout this claim took and never worked on.
+     *
+     * <p>For a worker that is shutting down with the rest of a batch still in its
+     * hands. The attempt is refunded, because an attempt counts a call to the
+     * provider and there was none. Without this the rows would sit under a lock
+     * nobody is using until the stale-lock timeout, on every deploy.
      *
      * @return {@code false} when this claim no longer held the row
      */
-    boolean fail(UUID payoutId, UUID lockToken, String lastError, Instant now);
+    boolean release(UUID payoutId, UUID lockToken, Instant now);
+
+    /**
+     * Marks a payout {@code FAILED} and releases the lock. Terminal, unless an
+     * operator replays it.
+     *
+     * @param reason why, recorded next to the error because it decides whether a
+     *               replay could ever help
+     * @return {@code false} when this claim no longer held the row
+     */
+    boolean fail(UUID payoutId, UUID lockToken, DeadLetterReason reason, String lastError, Instant now);
 
     /**
      * Cuts a failure message down to what the column can hold.

@@ -19,10 +19,17 @@ import java.util.UUID;
  * the wire would put a stale value in front of a consumer that has the real one
  * a query away.
  *
- * <p>{@code payoutId} is also the partition key. Same key, same partition, same
- * order: every event about one payout is handled in the order it was produced,
- * and two workers can never process one payout concurrently.
+ * <p>{@code payoutId} is also the partition key, so every event about one payout
+ * lands on one partition. That is not what stops two workers settling the same
+ * payout; the claim is.
  *
+ * <p>The two services deploy separately, so an old consumer will meet a new event
+ * and the other way round. {@code docs/EVENTS.md} has the rule that keeps that
+ * safe, and {@code PayoutRequestedCompatibilityTest} fails when it is broken.
+ *
+ * @param schemaVersion which version of this shape the producer wrote. Events
+ *                      published before the field existed have none and are read
+ *                      as version 1, which is the shape they had
  * @param payoutId      primary key of the {@code payouts} row this event is about
  * @param amount        the payout amount, at the scale the row stores it
  * @param currency      ISO 4217 alphabetic code, upper case
@@ -32,9 +39,28 @@ import java.util.UUID;
  * @param requestedAt   when the API accepted the request, not when it published
  */
 public record PayoutRequested(
+        Integer schemaVersion,
         UUID payoutId,
         BigDecimal amount,
         String currency,
         String correlationId,
         Instant requestedAt) {
+
+    /** The version this build writes. Raised when a field is added. */
+    public static final int CURRENT_SCHEMA_VERSION = 1;
+
+    public PayoutRequested {
+        if (schemaVersion == null) {
+            schemaVersion = 1;
+        }
+    }
+
+    /** What a producer calls: an event in the current version. */
+    public PayoutRequested(UUID payoutId,
+                           BigDecimal amount,
+                           String currency,
+                           String correlationId,
+                           Instant requestedAt) {
+        this(CURRENT_SCHEMA_VERSION, payoutId, amount, currency, correlationId, requestedAt);
+    }
 }

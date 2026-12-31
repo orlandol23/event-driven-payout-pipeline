@@ -146,7 +146,24 @@ public class InMemoryPayoutClaimRepository implements PayoutClaimRepository {
     }
 
     @Override
-    public synchronized boolean fail(UUID payoutId, UUID lockToken, String lastError, Instant now) {
+    public synchronized boolean release(UUID payoutId, UUID lockToken, Instant now) {
+        Row row = held(payoutId, lockToken);
+        if (row == null) {
+            return false;
+        }
+        row.status = "PENDING";
+        row.attempts--;
+        row.lockedAt = null;
+        row.lockToken = null;
+        return true;
+    }
+
+    @Override
+    public synchronized boolean fail(UUID payoutId,
+                                     UUID lockToken,
+                                     DeadLetterReason reason,
+                                     String lastError,
+                                     Instant now) {
         Row row = held(payoutId, lockToken);
         if (row == null) {
             return false;
