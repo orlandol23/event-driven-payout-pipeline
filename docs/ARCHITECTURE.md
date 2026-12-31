@@ -165,6 +165,8 @@ CREATE TABLE payouts (
     last_error              varchar(2048),
     next_attempt_at         timestamptz,           -- V2: when a retry is due. NULL = now
     locked_at               timestamptz,           -- V2: who holds the row. NULL = nobody
+    lock_token              uuid,                  -- V3: which claim holds it, fencing every write
+    trace_parent            varchar(55),           -- V4: the trace of the request that created it
     created_at              timestamptz    NOT NULL,
     updated_at              timestamptz    NOT NULL,
 
@@ -186,11 +188,11 @@ design:
 
 ```sql
 UPDATE payouts
-   SET status = 'PROCESSING', attempts = attempts + 1, locked_at = ?, updated_at = ?
+   SET status = 'PROCESSING', attempts = attempts + 1, locked_at = ?, lock_token = ?, updated_at = ?
  WHERE id = ?
    AND (    (status = 'PENDING' AND (next_attempt_at IS NULL OR next_attempt_at <= ?))
          OR (status = 'PROCESSING' AND locked_at < ?) )   -- the stale lock arm
-RETURNING id, amount, currency, correlation_id, attempts, created_at;
+RETURNING id, lock_token, amount, currency, correlation_id, attempts, created_at, trace_parent;
 ```
 
 Two workers handed the same event both run it; PostgreSQL serialises them and
@@ -213,6 +215,7 @@ payout-platform/
 ├── Dockerfile               one build, one image per service
 ├── docker-compose.yml       PostgreSQL, Kafka, kafka-ui, the API and the worker
 ├── scripts/demo.sh          the README walk-through, asserted; CI runs it
+├── observability/           the Grafana dashboard, loaded at startup
 ├── docs/                    everything the README links to
 ├── payout-contracts/        the wire contract, and nothing else
 │   └── src/main/java/io/github/orlandol23/payout/contracts/

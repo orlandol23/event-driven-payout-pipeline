@@ -74,6 +74,14 @@ public class Payout {
     @Column(name = "correlation_id", nullable = false, length = 64, updatable = false)
     private String correlationId;
 
+    /**
+     * W3C {@code traceparent} of the request that created the payout, so work
+     * done from the table alone still lands in that request's trace. Null when
+     * the request was not sampled.
+     */
+    @Column(name = "trace_parent", length = 55, updatable = false)
+    private String traceParent;
+
     /** How many times a worker has tried to settle this payout. */
     @Column(name = "attempts", nullable = false)
     private int attempts;
@@ -162,6 +170,16 @@ public class Payout {
                 currency,
                 correlationId,
                 now);
+    }
+
+    /** Records the trace this payout belongs to. Called before the row is saved, never after. */
+    public Payout tracedBy(String traceParent) {
+        this.traceParent = traceParent;
+        return this;
+    }
+
+    public String getTraceParent() {
+        return traceParent;
     }
 
     public UUID getId() {

@@ -1,8 +1,10 @@
 package io.github.orlandol23.payout.worker;
 
 import io.github.orlandol23.payout.contracts.PayoutTopics;
+import io.github.orlandol23.payout.worker.observability.QueueMetrics;
 import io.github.orlandol23.payout.worker.payout.ClaimedPayout;
 import io.github.orlandol23.payout.worker.payout.PayoutClaimRepository;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,6 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.test.context.EmbeddedKafka;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -24,6 +27,7 @@ import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -125,6 +129,40 @@ class PayoutWorkerIT {
                 "SELECT script FROM flyway_schema_history WHERE success ORDER BY installed_rank", String.class);
 
         assertThat(applied).contains("V1__create_payouts_table.sql", "V2__payouts_claim_columns.sql");
+    }
+
+    // ------------------------------------------------------------------
+    // Observability
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("the queue gauges count unfinished rows and age the oldest one that is due")
+    void queueGaugesReadTheTable() {
+        pendingPayout(new BigDecimal("1.0000"), "BRL", NOW.minusSeconds(90));
+        pendingPayout(new BigDecimal("2.0000"), "BRL", NOW.minusSeconds(30));
+        UUID held = pendingPayout(new BigDecimal("3.0000"), "BRL", NOW.minusSeconds(600));
+        repository.claim(held, NOW);
+
+        SimpleMeterRegistry meters = new SimpleMeterRegistry();
+        QueueMetrics queue = new QueueMetrics(JdbcClient.create(dataSource), Clock.fixed(NOW, ZoneOffset.UTC), meters);
+        queue.refresh();
+
+        assertThat(meters.get("payout.queue.depth").tag("status", "pending").gauge().value()).isEqualTo(2);
+        assertThat(meters.get("payout.queue.depth").tag("status", "processing").gauge().value()).isEqualTo(1);
+        assertThat(meters.get("payout.queue.oldest.due").gauge().value())
+                .as("the held payout is older, but somebody is working on it")
+                .isEqualTo(90);
+    }
+
+    @Test
+    @DisplayName("a claim returns the trace stored on the row, for the scan to continue")
+    void claimsCarryTheStoredTrace() {
+        String traceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+        UUID payoutId = pendingPayout(new BigDecimal("1.0000"), "BRL", NOW.minusSeconds(60));
+        jdbcTemplate.update("UPDATE payouts SET trace_parent = ? WHERE id = ?", traceParent, payoutId);
+
+        assertThat(repository.claimDue(1, NOW)).singleElement()
+                .extracting(ClaimedPayout::traceParent).isEqualTo(traceParent);
     }
 
     // ------------------------------------------------------------------

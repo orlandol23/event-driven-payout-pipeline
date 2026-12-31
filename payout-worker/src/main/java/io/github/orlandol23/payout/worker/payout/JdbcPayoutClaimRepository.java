@@ -59,7 +59,7 @@ public class JdbcPayoutClaimRepository implements PayoutClaimRepository {
                          AND (next_attempt_at IS NULL OR next_attempt_at <= :now))
                      OR (status = 'PROCESSING' AND locked_at < :staleBefore)
                    )
-            RETURNING id, lock_token, amount, currency, correlation_id, attempts, created_at
+            RETURNING id, lock_token, amount, currency, correlation_id, attempts, created_at, trace_parent
             """;
 
     /**
@@ -104,7 +104,7 @@ public class JdbcPayoutClaimRepository implements PayoutClaimRepository {
                      OR (payouts.status = 'PROCESSING' AND payouts.locked_at < :staleBefore)
                    )
             RETURNING payouts.id, payouts.lock_token, payouts.amount, payouts.currency,
-                      payouts.correlation_id, payouts.attempts, payouts.created_at
+                      payouts.correlation_id, payouts.attempts, payouts.created_at, payouts.trace_parent
             """;
 
     /**
@@ -186,7 +186,8 @@ public class JdbcPayoutClaimRepository implements PayoutClaimRepository {
             rs.getString("currency"),
             rs.getString("correlation_id"),
             rs.getInt("attempts"),
-            rs.getObject("created_at", OffsetDateTime.class).toInstant());
+            rs.getObject("created_at", OffsetDateTime.class).toInstant(),
+            rs.getString("trace_parent"));
 
     private final JdbcClient jdbcClient;
     private final WorkerProperties properties;

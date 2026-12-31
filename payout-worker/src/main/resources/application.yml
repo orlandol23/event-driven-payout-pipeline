@@ -32,6 +32,8 @@ spring:
 
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    template:
+      observation-enabled: true
     # The worker produces exactly one kind of record: a dead letter. Same
     # settings as the API's producer, for the same reasons, and deliberately not
     # a second opinion on durability in the service that decides a payout is
@@ -81,6 +83,9 @@ spring:
       # record", which is the only interpretation that stays true now that the
       # listener settles payouts rather than logging them.
       ack-mode: manual_immediate
+      # Reads the traceparent header, so settling a payout continues the trace
+      # that started with the HTTP request.
+      observation-enabled: true
 
 payout:
   worker:
@@ -112,22 +117,64 @@ payout:
 
 server:
   # A different port from payout-api so both run side by side on one machine.
-  # The worker serves no business traffic; this port exists for health probes
-  # and, from day 4, for the Prometheus scrape.
+  # The worker serves no business traffic; this port exists for health probes.
   port: ${PAYOUT_WORKER_PORT:8081}
 
 management:
   endpoints:
     web:
       exposure:
+        # Narrow on purpose. Metrics and traces are pushed over OTLP, so there is
+        # no scrape endpoint to expose.
         include: health,info
   endpoint:
     health:
       probes:
         enabled: true
+      group:
+        readiness:
+          # The database and nothing else. Neither service needs the broker to do
+          # its job: the API answers 201 without it and the worker scans the
+          # table. A readiness check on Kafka would turn a slowdown into an
+          # outage.
+          include: readinessState,db
+  tracing:
+    sampling:
+      # One request in ten by default. The compose stack sets 1.0, because a demo
+      # in which nine traces out of ten are missing demonstrates nothing.
+      probability: ${PAYOUT_TRACE_SAMPLING:0.1}
+    export:
+      enabled: ${PAYOUT_TELEMETRY_ENABLED:false}
+  opentelemetry:
+    otlp:
+      endpoint: ${PAYOUT_OTLP_ENDPOINT:http://localhost:4318}
+  otlp:
+    metrics:
+      export:
+        # Pushed, not scraped. Workers scale by adding replicas, and a push needs
+        # no service discovery to find the new ones.
+        enabled: ${PAYOUT_TELEMETRY_ENABLED:false}
+        step: ${PAYOUT_METRICS_STEP:30s}
+        base-time-unit: seconds
+  metrics:
+    distribution:
+      percentiles-histogram:
+        payout.settlement: true
+  observations:
+    enable:
+      # A span for every idle sweep would be most of the trace list, and probes
+      # are the only HTTP this service answers.
+      tasks.scheduled.execution: false
+      http.server.requests: false
 
 logging:
   level:
     io.github.orlandol23.payout: ${PAYOUT_LOG_LEVEL:INFO}
+  structured:
+    format:
+      # Blank means the readable pattern below. Set to logstash, ecs or gelf where
+      # something parses the logs: the MDC, correlationId, traceId and payoutId
+      # included, becomes fields instead of text.
+      console: ${PAYOUT_LOG_FORMAT:}
   pattern:
-    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%X{correlationId:-no-correlation-id}] %logger{36} - %msg%n"
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%X{correlationId:-no-correlation-id}] [%X{traceId:-no-trace}] %logger{36} - %msg%n"

@@ -1,6 +1,12 @@
 package io.github.orlandol23.payout.worker.payout;
 
 import io.github.orlandol23.payout.worker.config.WorkerProperties;
+import io.github.orlandol23.payout.worker.observability.PayoutMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationHandler;
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.observation.transport.ReceiverContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -13,9 +19,11 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
@@ -34,12 +42,16 @@ class PayoutPollerTest {
     private static final Instant NOW = Instant.parse("2026-07-27T10:15:30Z");
     private static final Clock FIXED_CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
     private static final int BATCH_SIZE = 25;
+    private static final String TRACE_PARENT = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
 
     @Mock
     private PayoutClaimRepository repository;
 
     @Mock
     private PayoutProcessor processor;
+
+    private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    private final ObservationRegistry observations = ObservationRegistry.create();
 
     private PayoutPoller poller;
 
@@ -49,6 +61,8 @@ class PayoutPollerTest {
                 repository,
                 processor,
                 new WorkerProperties(5, Duration.ofMinutes(5), Duration.ofSeconds(15), true, BATCH_SIZE),
+                new PayoutMetrics(meters),
+                observations,
                 FIXED_CLOCK);
     }
 
@@ -108,6 +122,30 @@ class PayoutPollerTest {
         verify(processor, org.mockito.Mockito.never()).process(any());
     }
 
+    @Test
+    @DisplayName("hands the trace stored on the row to the tracer, as a Kafka header would")
+    void continuesTheTraceStoredOnTheRow() {
+        List<String> received = new ArrayList<>();
+        observations.observationConfig().observationHandler(new ObservationHandler<ReceiverContext<Object>>() {
+            @Override
+            public void onStart(ReceiverContext<Object> context) {
+                received.add(context.getGetter().get(context.getCarrier(), "traceparent"));
+            }
+
+            @Override
+            public boolean supportsContext(Observation.Context context) {
+                return context instanceof ReceiverContext<?>;
+            }
+        });
+        when(repository.claimDue(BATCH_SIZE, NOW)).thenReturn(List.of(claimed()));
+
+        poller.claimDuePayouts();
+
+        assertThat(received).containsExactly(TRACE_PARENT);
+        assertThat(meters.get("payout.claims").tag("source", "scan").tag("result", "won").counter().count())
+                .isEqualTo(1);
+    }
+
     private static ClaimedPayout claimed() {
         return new ClaimedPayout(
                 UUID.randomUUID(),
@@ -116,6 +154,7 @@ class PayoutPollerTest {
                 "BRL",
                 "corr-abc-123",
                 1,
-                Instant.parse("2026-07-27T10:00:00Z"));
+                Instant.parse("2026-07-27T10:00:00Z"),
+                TRACE_PARENT);
     }
 }

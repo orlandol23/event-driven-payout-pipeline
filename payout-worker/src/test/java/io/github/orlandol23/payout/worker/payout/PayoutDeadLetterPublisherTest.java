@@ -3,6 +3,8 @@ package io.github.orlandol23.payout.worker.payout;
 import io.github.orlandol23.payout.contracts.PayoutRequested;
 import io.github.orlandol23.payout.contracts.PayoutTopics;
 import io.github.orlandol23.payout.worker.correlation.CorrelationId;
+import io.github.orlandol23.payout.worker.observability.PayoutMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.header.Header;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,11 +57,13 @@ class PayoutDeadLetterPublisherTest {
     @Captor
     private ArgumentCaptor<ProducerRecord<String, PayoutRequested>> recordCaptor;
 
+    private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+
     private PayoutDeadLetterPublisher publisher;
 
     @BeforeEach
     void createPublisher() {
-        publisher = new PayoutDeadLetterPublisher(kafkaTemplate);
+        publisher = new PayoutDeadLetterPublisher(kafkaTemplate, new PayoutMetrics(meters));
     }
 
     @Test
@@ -121,6 +125,9 @@ class PayoutDeadLetterPublisherTest {
         // gap the API has without an outbox, named in the README.
         assertThatCode(() -> publisher.publish(EVENT, DeadLetterReason.PERMANENT, "rejected", 1))
                 .doesNotThrowAnyException();
+        assertThat(meters.get("payout.dead.letters").tag("result", "failed").counter().count())
+                .as("a lost alert has to raise one of its own")
+                .isEqualTo(1);
     }
 
     private ProducerRecord<String, PayoutRequested> captureRecord() {

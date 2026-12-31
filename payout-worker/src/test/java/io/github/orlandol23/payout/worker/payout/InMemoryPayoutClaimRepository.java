@@ -83,7 +83,7 @@ public class InMemoryPayoutClaimRepository implements PayoutClaimRepository {
         row.lockToken = UUID.randomUUID();
         return Optional.of(new ClaimedPayout(
                 payoutId, row.lockToken, row.amount, row.currency, row.correlationId,
-                row.attempts, row.createdAt));
+                row.attempts, row.createdAt, null));
     }
 
     /**

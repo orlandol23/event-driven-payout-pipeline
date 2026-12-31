@@ -3,6 +3,8 @@ package io.github.orlandol23.payout.api.payout.events;
 import io.github.orlandol23.payout.api.correlation.CorrelationId;
 import io.github.orlandol23.payout.contracts.PayoutRequested;
 import io.github.orlandol23.payout.contracts.PayoutTopics;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -16,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
@@ -58,6 +61,11 @@ class PayoutEventPublisherTest {
     @ImportAutoConfiguration(KafkaAutoConfiguration.class)
     @Import(PayoutEventPublisher.class)
     static class KafkaOnlyContext {
+
+        @Bean
+        MeterRegistry meterRegistry() {
+            return new SimpleMeterRegistry();
+        }
     }
 
     private static final String CORRELATION_ID = "corr-abc-123";

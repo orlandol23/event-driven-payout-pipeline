@@ -47,6 +47,9 @@ jobs:
       - name: Run the demo
         run: ./scripts/demo.sh
 
+      - name: Check the traces and the dashboard
+        run: ./scripts/check-telemetry.sh
+
       - name: Service logs
         if: failure()
         run: docker compose ps -a && docker compose logs --no-color --tail 200

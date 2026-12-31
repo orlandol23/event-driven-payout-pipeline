@@ -28,6 +28,9 @@ import java.util.UUID;
  *                    lettered payout can be rebuilt into the event that
  *                    requested it, rather than into one that claims it was
  *                    requested at the moment it failed
+ * @param traceParent the W3C trace of the request that created the payout, or
+ *                    null when it was not sampled. Only the claim scan needs it:
+ *                    a payout that arrived over Kafka has the trace in a header
  */
 public record ClaimedPayout(
         UUID id,
@@ -36,7 +39,8 @@ public record ClaimedPayout(
         String currency,
         String correlationId,
         int attempts,
-        Instant requestedAt) {
+        Instant requestedAt,
+        String traceParent) {
 
     /**
      * Rebuilds the {@code payout.requested} event this row came from.

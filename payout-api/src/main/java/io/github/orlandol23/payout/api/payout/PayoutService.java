@@ -1,5 +1,6 @@
 package io.github.orlandol23.payout.api.payout;
 
+import io.github.orlandol23.payout.api.observability.CurrentTrace;
 import io.github.orlandol23.payout.api.payout.events.PayoutEventPublisher;
 import io.github.orlandol23.payout.contracts.PayoutRequested;
 import io.github.orlandol23.payout.contracts.PayoutTopics;
@@ -21,15 +22,20 @@ public class PayoutService {
 
     private final PayoutRepository repository;
     private final PayoutEventPublisher eventPublisher;
+    private final CurrentTrace currentTrace;
     private final Clock clock;
 
     /**
      * Constructor injection, so the dependencies are final, the object cannot
      * exist half built, and a unit test can construct it with no Spring context.
      */
-    public PayoutService(PayoutRepository repository, PayoutEventPublisher eventPublisher, Clock clock) {
+    public PayoutService(PayoutRepository repository,
+                         PayoutEventPublisher eventPublisher,
+                         CurrentTrace currentTrace,
+                         Clock clock) {
         this.repository = repository;
         this.eventPublisher = eventPublisher;
+        this.currentTrace = currentTrace;
         this.clock = clock;
     }
 
@@ -70,7 +76,8 @@ public class PayoutService {
                 command.amount(),
                 command.currency(),
                 command.correlationId(),
-                now);
+                now)
+                .tracedBy(currentTrace.traceParent());
 
         try {
             // saveAndFlush, not save: we want the INSERT to hit the database now,

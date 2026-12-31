@@ -24,6 +24,7 @@ What works today, and is covered by tests:
 | Retry with a fixed backoff ladder and a bounded attempt budget | Implemented |
 | Dead letter topic `payout.requested.dlt`, with the failure diagnosed in headers | Implemented |
 | Claim scan: due retries, stale locks, and rows whose event was never published | Implemented |
+| Metrics, one trace per payout across both services, and a dashboard; see [Observability](OBSERVABILITY.md) | Implemented |
 | Integration tests against real PostgreSQL via Testcontainers, and against an embedded Kafka broker | Implemented |
 
 What is **not** implemented yet:
@@ -31,7 +32,6 @@ What is **not** implemented yet:
 | Missing | Where it stands |
 | --- | --- |
 | **Real settlement.** The gateway is simulated and moves no money | Not planned; this is a portfolio |
-| Prometheus metrics, traces, JSON logs | [Roadmap](ROADMAP.md), phase 4 |
 | Transactional outbox. A publish that fails leaves a `PENDING` row and no event | [Roadmap](ROADMAP.md), phase 6; the claim scan bounds it today |
 | A consumer or replay tool for `payout.requested.dlt`. Records land there and nothing drains them | [Roadmap](ROADMAP.md), phase 5 |
 | A written deployment design | [Roadmap](ROADMAP.md), phase 5 |

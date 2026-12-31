@@ -24,7 +24,11 @@ docker compose up -d --build --wait
 The script sends real requests through the running stack and checks each answer:
 a payout is accepted and settled, a replay creates nothing, a reused key is
 refused, a rejected payout is dead lettered, and a transient failure is scheduled
-to retry. Then open [kafka-ui](http://localhost:8090) to see the topics.
+to retry.
+
+Then open [Grafana](http://localhost:3000) to watch the
+pipeline and follow one payout as one trace, or [kafka-ui](http://localhost:8090)
+to see the topics.
 
 By hand:
 
@@ -92,6 +96,7 @@ and a duplicated payout is a refund request.
 | [Design decisions](docs/DESIGN.md) | The eight choices that matter and what was rejected for each |
 | [API reference](docs/API.md) | Requests, responses, the idempotency contract, every error type |
 | [Running and operating it](docs/OPERATIONS.md) | Services on the host, watching failures happen, configuration |
+| [Observability](docs/OBSERVABILITY.md) | The dashboard, one trace per payout, and what to look at first |
 | [Testing](docs/TESTING.md) | What each layer of tests proves, and what it does not |
 | [Scope and known limitations](docs/LIMITATIONS.md) | What is implemented, what is not, and what would break at scale |
 | [Roadmap](docs/ROADMAP.md) and [audit](docs/AUDIT-2026-09.md) | What comes next, and the September 2026 review with the status of each finding |
@@ -99,8 +104,8 @@ and a duplicated payout is a refund request.
 ## Development
 
 ```bash
-./mvnw test      # 121 unit, web slice and embedded Kafka tests, no Docker needed
-./mvnw verify    # the above, plus 36 integration tests against real PostgreSQL
+./mvnw test      # 126 unit, web slice and embedded Kafka tests, no Docker needed
+./mvnw verify    # the above, plus 38 integration tests against real PostgreSQL
 ```
 
 CI runs `verify` and then the two commands at the top of this page, against the
@@ -111,6 +116,7 @@ images built from the same commit.
 | Language and framework | Java 21, Spring Boot 4.2 |
 | Persistence | PostgreSQL 16; JPA and Flyway in the API, `JdbcClient` in the worker |
 | Messaging | Apache Kafka in KRaft mode, Spring for Apache Kafka |
+| Observability | OpenTelemetry through Micrometer, with Grafana, Prometheus and Tempo in the compose stack |
 | Tests | JUnit 5, Mockito, AssertJ, Testcontainers, embedded Kafka |
 
 ## Licence
