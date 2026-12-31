@@ -51,7 +51,7 @@ docker compose up -d --build --wait                       # the whole stack
 ./scripts/failure-test.sh                                 # load, then kills everything; six minutes, own stack
 ./scripts/check-telemetry.sh                              # asserts traces and dashboard; stops Kafka briefly
 docker compose up -d --wait postgres kafka kafka-ui       # infrastructure only
-./mvnw -B test                         # 148 tests, no Docker needed
+./mvnw -B test                         # 149 tests, no Docker needed
 ./mvnw -B verify                       # the above plus 72 Testcontainers ITs
 ./mvnw -pl payout-api spring-boot:run  # migrates the schema, then serves HTTP
 ```

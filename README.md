@@ -112,7 +112,7 @@ and a duplicated payout is a refund request.
 ## Development
 
 ```bash
-./mvnw test      # 148 unit, web slice and embedded Kafka tests, no Docker needed
+./mvnw test      # 149 unit, web slice and embedded Kafka tests, no Docker needed
 ./mvnw verify    # the above, plus 72 integration tests against real PostgreSQL
 ```
 

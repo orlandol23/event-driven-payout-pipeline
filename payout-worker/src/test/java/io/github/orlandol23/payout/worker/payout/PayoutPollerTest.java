@@ -22,6 +22,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -79,6 +80,19 @@ class PayoutPollerTest {
 
         verify(repository).claimDue(BATCH_SIZE, NOW);
         verifyNoInteractions(processor);
+    }
+
+    @Test
+    @DisplayName("a full batch means there is more, so the next one is claimed at once")
+    void drainsABacklogWithoutWaiting() {
+        List<ClaimedPayout> full = Stream.generate(PayoutPollerTest::claimed).limit(BATCH_SIZE).toList();
+        ClaimedPayout last = claimed();
+        when(repository.claimDue(BATCH_SIZE, NOW)).thenReturn(full, full, List.of(last));
+
+        poller.claimDuePayouts();
+
+        verify(repository, times(3)).claimDue(BATCH_SIZE, NOW);
+        verify(processor).process(last);
     }
 
     @Test

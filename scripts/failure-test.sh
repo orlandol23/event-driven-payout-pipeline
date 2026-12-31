@@ -24,6 +24,8 @@ BURST_SECONDS=${BURST_SECONDS:-20}
 FAILURE_RATE=${FAILURE_RATE:-20}
 FAILURE_SECONDS=${FAILURE_SECONDS:-100}
 WORKERS=${WORKERS:-3}
+# What the report says was measured. CI checks out a merge commit nobody can look up.
+COMMIT=${COMMIT:-}
 DRAIN_TIMEOUT=${DRAIN_TIMEOUT:-240}
 
 LOAD_RESULTS=./build/load/$(date +%Y%m%dT%H%M%S)
@@ -193,7 +195,7 @@ performance_row() { # RUN LABEL RATE
 
 machine() {
   printf 'Commit `%s`, %s, on %s with %s CPUs (%s) and %s of memory. ' \
-    "$(git rev-parse --short HEAD)" "$(date -u +%F)" \
+    "$(cut -c1-7 <<<"${COMMIT:-$(git rev-parse HEAD)}")" "$(date -u +%F)" \
     "$([ -n "${GITHUB_ACTIONS:-}" ] && echo 'a GitHub-hosted runner' || echo 'one machine')" \
     "$(nproc)" "$(sed -n 's/^model name.*: //p' /proc/cpuinfo | head -1)" "$(free -h | awk '/^Mem:/ { print $2 }')"
   printf 'Everything ran on it: k6, the API, %s workers, Kafka, PostgreSQL and Grafana.\n' "$WORKERS"
@@ -250,6 +252,7 @@ AUDIT=$(audit_all)
   cat "$BLOWS"
   printf '\nThe client re-sent %s requests that got no good answer, under the same keys, and gave up on %s. ' \
     "$(client failure resent count)" "$(client failure abandoned count)"
+  printf 'It was too busy re-sending to start %s others. ' "$(client failure dropped_iterations count)"
   printf 'The last payout finished %s seconds after the load ended.\n\n' "$RECOVERED"
   printf '| In the failure run | |\n| --- | --- |\n'
   facts failure | table
